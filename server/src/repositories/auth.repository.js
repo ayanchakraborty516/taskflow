@@ -6,6 +6,13 @@ export class AuthRepository extends BaseRepository {
     super('refreshToken', databaseClient);
   }
 
+  async consumeRefreshToken(id, tx = null) {
+    return this.getModel(tx).updateMany({
+      where: { id, revokedAt: null, expiresAt: { gt: new Date() } },
+      data: { revokedAt: new Date() },
+    });
+  }
+
   /**
    * Persists a new refresh token hash in the database.
    */

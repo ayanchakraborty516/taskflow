@@ -178,9 +178,9 @@ describe('Authentication and User Management Integration Tests', () => {
       expect(res.status).toBe(200);
       expect(res.body).toHaveProperty('success', true);
       expect(res.body).toHaveProperty('token');
-      expect(res.body).toHaveProperty('refreshToken');
+      expect(res.body).not.toHaveProperty('refreshToken');
 
-      secondRefreshToken = res.body.refreshToken;
+      secondRefreshToken = res.headers['set-cookie'].find((cookie) => cookie.startsWith('refreshToken=')).split(';')[0].slice('refreshToken='.length);
       expect(secondRefreshToken).not.toBe(rawRefreshToken);
     });
 
@@ -295,6 +295,9 @@ describe('Authentication and User Management Integration Tests', () => {
 
       expect(pwRes.status).toBe(200);
       expect(pwRes.body).toHaveProperty('success', true);
+      const revoked = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${freshToken}`);
+      expect(revoked.status).toBe(401);
+      freshToken = pwRes.body.token;
 
       // Verify login works with new password
       const newLoginRes = await request(app)

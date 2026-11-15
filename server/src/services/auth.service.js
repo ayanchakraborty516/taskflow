@@ -52,7 +52,7 @@ export class AuthService {
 
     const { rawToken, hashedToken, expiresAt } = generateRefreshToken();
 
-    const { user, workspace } = await runInTransaction(async (tx) => {
+    const { user, workspace, session } = await runInTransaction(async (tx) => {
       // 1. Create User
       const newUser = await tx.user.create({
         data: {
@@ -84,7 +84,7 @@ export class AuthService {
       });
 
       // 4. Save refresh token
-      await this.authRepo.createRefreshToken(
+      const session = await this.authRepo.createRefreshToken(
         {
           token: hashedToken,
           userId: newUser.id,
@@ -93,10 +93,10 @@ export class AuthService {
         tx
       );
 
-      return { user: updatedUser, workspace: newWorkspace };
+      return { user: updatedUser, workspace: newWorkspace, session };
     });
 
-    const accessToken = generateAccessToken(user);
+    const accessToken = generateAccessToken(user, session.id);
 
     return {
       user: sanitizeUser(user),
@@ -134,13 +134,13 @@ export class AuthService {
     }
 
     const { rawToken, hashedToken, expiresAt } = generateRefreshToken();
-    await this.authRepo.createRefreshToken({
+    const session = await this.authRepo.createRefreshToken({
       token: hashedToken,
       userId: user.id,
       expiresAt,
     });
 
-    const accessToken = generateAccessToken(user);
+    const accessToken = generateAccessToken(user, session.id);
 
     return {
       user: sanitizeUser(user),
@@ -186,9 +186,10 @@ export class AuthService {
     // ROTATION: Atomically revoke old token and issue new pair
     const { rawToken: newRawToken, hashedToken: newHashedToken, expiresAt } = generateRefreshToken();
 
-    await runInTransaction(async (tx) => {
-      await this.authRepo.revokeRefreshToken(tokenRecord.id, tx);
-      await this.authRepo.createRefreshToken(
+    const session = await runInTransaction(async (tx) => {
+      const consumed = await this.authRepo.consumeRefreshToken(tokenRecord.id, tx);
+      if (!consumed.count) throw new UnauthorizedError('Session was already refreshed. Please sign in again.');
+      return this.authRepo.createRefreshToken(
         {
           token: newHashedToken,
           userId: user.id,
@@ -198,7 +199,7 @@ export class AuthService {
       );
     });
 
-    const newAccessToken = generateAccessToken(user);
+    const newAccessToken = generateAccessToken(user, session.id);
 
     return {
       user: sanitizeUser(user),
@@ -210,13 +211,15 @@ export class AuthService {
   /**
    * Logs out user by revoking their current refresh token.
    */
-  async logout(userId, rawRefreshToken = null) {
+  async logout(userId, rawRefreshToken = null, sessionId = null) {
     if (rawRefreshToken) {
       const tokenHash = hashToken(rawRefreshToken);
       const tokenRecord = await this.authRepo.findRefreshToken(tokenHash);
       if (tokenRecord) {
         await this.authRepo.revokeRefreshToken(tokenRecord.id);
       }
+    } else if (sessionId) {
+      await this.authRepo.consumeRefreshToken(sessionId);
     } else if (userId) {
       await this.authRepo.revokeAllUserTokens(userId);
     }
@@ -243,6 +246,7 @@ export class AuthService {
         name: w.name,
         slug: w.slug,
         color: w.color,
+        description: w.description,
         isOwner: w.ownerId === user.id,
         role: membership ? membership.role : 'Member',
         membersCount: w._count?.members || 1,
@@ -305,13 +309,13 @@ export class AuthService {
     });
 
     const { rawToken, hashedToken, expiresAt } = generateRefreshToken();
-    await this.authRepo.createRefreshToken({
+    const session = await this.authRepo.createRefreshToken({
       token: hashedToken,
       userId: user.id,
       expiresAt,
     });
 
-    const accessToken = generateAccessToken(user);
+    const accessToken = generateAccessToken(user, session.id);
 
     return {
       user: sanitizeUser(user),

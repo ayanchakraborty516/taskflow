@@ -2,6 +2,12 @@ import { BaseRepository } from './base.repository.js';
 import prisma from '../database/prisma.client.js';
 
 export class UserRepository extends BaseRepository {
+  async findWorkspaceUser(id, workspaceId) {
+    return this.db.user.findFirst({
+      where: { id, isActive: true, workspaceMemberships: { some: { workspaceId } } },
+      select: { id: true, name: true, email: true, avatar: true, jobTitle: true },
+    });
+  }
   constructor(databaseClient = prisma) {
     super('user', databaseClient);
   }
@@ -63,6 +69,7 @@ export class UserRepository extends BaseRepository {
         name: true,
         slug: true,
         color: true,
+        description: true,
         ownerId: true,
         members: {
           where: { userId },
@@ -101,6 +108,7 @@ export class UserRepository extends BaseRepository {
 
     return client.user.findMany({
       where,
+      take: 100,
       select: {
         id: true,
         name: true,

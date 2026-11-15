@@ -25,8 +25,8 @@ export const RegisterPage = () => {
       return;
     }
 
-    if (password.length < 6) {
-      toast.error('Password must be at least 6 characters.');
+    if (password.length < 12 || new TextEncoder().encode(password).length > 72) {
+      toast.error('Use at least 12 characters and at most 72 UTF-8 bytes.');
       return;
     }
 
@@ -106,26 +106,23 @@ export const RegisterPage = () => {
 
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label">Full Name *</label>
+              <label htmlFor="register-name" className="form-label">Full Name *</label>
               <input
+                id="register-name" name="name" autoComplete="name" minLength={2} maxLength={60}
                 type="text"
                 className="form-input"
                 placeholder="e.g. Alex Morgan"
                 value={name}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  if (!workspaceName && e.target.value) {
-                    setWorkspaceName(`${e.target.value.split(' ')[0]}'s Workspace`);
-                  }
-                }}
+                onChange={(e) => setName(e.target.value)}
                 required
                 autoFocus
               />
             </div>
 
             <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label">Work Email *</label>
+              <label htmlFor="register-email" className="form-label">Work Email *</label>
               <input
+                id="register-email" name="email" autoComplete="email" maxLength={254}
                 type="email"
                 className="form-input"
                 placeholder="alex@company.com"
@@ -136,8 +133,9 @@ export const RegisterPage = () => {
             </div>
 
             <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label">Initial Workspace Name</label>
+              <label htmlFor="register-workspace" className="form-label">Initial Workspace Name</label>
               <input
+                id="register-workspace" name="organization" autoComplete="organization" maxLength={100}
                 type="text"
                 className="form-input"
                 placeholder="e.g. Acme Studio"
@@ -147,18 +145,21 @@ export const RegisterPage = () => {
             </div>
 
             <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label">Password *</label>
+              <label htmlFor="register-password" className="form-label">Password *</label>
               <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                 <input
+                  id="register-password" name="password" autoComplete="new-password" minLength={12} maxLength={72}
                   type={showPassword ? 'text' : 'password'}
                   className="form-input"
-                  placeholder="At least 6 characters"
+                  placeholder="At least 12 characters"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   style={{ paddingRight: '40px' }}
                   required
                 />
                 <button
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   style={{ position: 'absolute', right: '10px', color: 'var(--color-outline)' }}
@@ -176,7 +177,7 @@ export const RegisterPage = () => {
                       flex: 1,
                       height: '4px',
                       borderRadius: '2px',
-                      backgroundColor: password.length >= 6 ? 'var(--color-success)' : 'var(--color-danger)',
+                      backgroundColor: password.length >= 12 ? 'var(--color-success)' : 'var(--color-danger)',
                     }}
                   />
                   <div
@@ -184,7 +185,7 @@ export const RegisterPage = () => {
                       flex: 1,
                       height: '4px',
                       borderRadius: '2px',
-                      backgroundColor: password.length >= 8 ? 'var(--color-success)' : 'var(--color-surface-high)',
+                      backgroundColor: password.length >= 16 ? 'var(--color-success)' : 'var(--color-surface-high)',
                     }}
                   />
                   <div
@@ -192,11 +193,11 @@ export const RegisterPage = () => {
                       flex: 1,
                       height: '4px',
                       borderRadius: '2px',
-                      backgroundColor: password.length >= 10 ? 'var(--color-success)' : 'var(--color-surface-high)',
+                      backgroundColor: password.length >= 20 ? 'var(--color-success)' : 'var(--color-surface-high)',
                     }}
                   />
                   <span style={{ fontSize: '11px', color: 'var(--color-outline)', marginLeft: '4px' }}>
-                    {password.length < 6 ? 'Too short' : password.length < 8 ? 'Fair' : 'Strong'}
+                    {password.length < 12 ? 'Use 12+ characters' : 'Length requirement met'}
                   </span>
                 </div>
               )}

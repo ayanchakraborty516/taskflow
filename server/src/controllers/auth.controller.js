@@ -1,7 +1,7 @@
 import authService from '../services/auth.service.js';
 import { ApiResponse } from '../utils/api-response.util.js';
 import { asyncHandler } from '../utils/async-handler.util.js';
-import { setAuthCookies, clearAuthCookies } from '../utils/token.util.js';
+import { setAuthCookies, clearAuthCookies, verifyAccessToken } from '../utils/token.util.js';
 
 export class AuthController {
   constructor(service = authService) {
@@ -48,7 +48,12 @@ export class AuthController {
    */
   logout = asyncHandler(async (req, res) => {
     const rawRefreshToken = req.cookies?.refreshToken || req.body?.refreshToken;
-    await this.service.logout(req.user?.id, rawRefreshToken);
+    let sessionId;
+    try {
+      const token = req.headers.authorization?.replace(/^Bearer /, '') || req.cookies?.token;
+      sessionId = verifyAccessToken(token).sid;
+    } catch { /* Logout must also work after the access token expires. */ }
+    await this.service.logout(req.user?.id, rawRefreshToken, sessionId);
     clearAuthCookies(res);
 
     return ApiResponse.success(res, {}, 'User logged out successfully.');
@@ -119,7 +124,6 @@ export class AuthController {
       res,
       {
         token,
-        refreshToken,
         user,
       },
       'Token refreshed successfully.'

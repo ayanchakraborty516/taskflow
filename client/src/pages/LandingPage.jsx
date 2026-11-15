@@ -10,6 +10,7 @@ export const LandingPage = () => {
     <div style={{ minHeight: '100vh', backgroundColor: 'var(--color-surface)', display: 'flex', flexDirection: 'column' }}>
       {/* Navigation */}
       <header
+        className="landing-header"
         style={{
           height: '70px',
           padding: '0 32px',
@@ -58,7 +59,7 @@ export const LandingPage = () => {
       </header>
 
       {/* Hero Section */}
-      <main style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '60px 20px', maxWidth: '1200px', margin: '0 auto', width: '100%' }}>
+      <main id="main-content" style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '60px 20px', maxWidth: '1200px', margin: '0 auto', width: '100%' }}>
         <div style={{ textAlign: 'center', maxWidth: '780px', marginBottom: '40px' }}>
           <div
             style={{
@@ -81,7 +82,7 @@ export const LandingPage = () => {
           <h1
             style={{
               fontFamily: 'var(--font-headline)',
-              fontSize: '48px',
+              fontSize: 'clamp(32px, 5vw, 48px)',
               fontWeight: 700,
               lineHeight: 1.15,
               color: 'var(--color-on-surface)',
@@ -90,20 +91,20 @@ export const LandingPage = () => {
             }}
           >
             Plan clearly. Work together. <br />
-            <span style={{ color: 'var(--color-primary-container)' }}>Deliver with kinetic velocity.</span>
+            <span style={{ color: 'var(--color-primary-container)' }}>Make room for better work.</span>
           </h1>
 
           <p style={{ fontSize: '18px', color: 'var(--color-on-surface-variant)', lineHeight: 1.6, marginBottom: '32px' }}>
-            Built for modern engineering, product, and design teams. Seamless Kanban lanes, instant subtask checklists, and zero-latency collaboration.
+            Bring your projects, tasks, and team into one clear workspace. Plan your next milestone, keep track of the details, and move work forward together.
           </p>
 
-          <div style={{ display: 'flex', gap: '14px', justifyContent: 'center' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', justifyContent: 'center' }}>
             <button className="btn btn-primary btn-lg" onClick={() => navigate('/register')}>
               <span>Start Free with Workspace</span>
               <span className="material-symbols-outlined">arrow_forward</span>
             </button>
             <button className="btn btn-secondary btn-lg" onClick={() => navigate('/login')}>
-              <span>Sign In with Demo Account</span>
+              <span>Sign in to your workspace</span>
             </button>
           </div>
         </div>
@@ -138,7 +139,7 @@ export const LandingPage = () => {
               <span style={{ width: '10px', height: '10px', borderRadius: '50%', backgroundColor: '#22c55e' }} />
             </div>
             <span style={{ fontSize: '12px', color: 'var(--color-outline)', fontFamily: 'var(--font-mono)' }}>
-              app.taskflow.co/projects/MOB/board
+              A preview of your team's workspace
             </span>
             <div style={{ width: '30px' }} />
           </div>
@@ -226,7 +227,7 @@ export const LandingPage = () => {
               <span className="material-symbols-outlined">analytics</span>
             </div>
             <h3 style={{ fontFamily: 'var(--font-headline)', fontSize: '18px', fontWeight: 600, marginBottom: '8px' }}>
-              Real-Time Sprint Metrics
+              Team progress at a glance
             </h3>
             <p style={{ color: 'var(--color-on-surface-variant)', fontSize: '14px', lineHeight: 1.6 }}>
               Live completion percentages, overdue task trackers, priority triage, and audit activity feeds calculated directly from database records.
@@ -237,7 +238,7 @@ export const LandingPage = () => {
 
       {/* Footer */}
       <footer style={{ borderTop: '1px solid var(--color-outline-variant)', padding: '24px', textAlign: 'center', color: 'var(--color-on-surface-variant)', fontSize: '13px', backgroundColor: 'var(--color-surface-lowest)' }}>
-        TaskFlow MERN Project Management Suite • Powered by Stitch AI Design System
+        TaskFlow ? A clear space for your team?s next big idea.
       </footer>
     </div>
   );

@@ -57,10 +57,11 @@ describe('Frontend Client & Date Utilities', () => {
       expect(localStorage.getItem('taskflow_workspace_id')).toBeNull();
     });
 
-    it('should store and persist auth token in localStorage', () => {
+    it('keeps access tokens in memory and removes legacy localStorage tokens', () => {
+      localStorage.setItem('taskflow_token', 'legacy-token');
       api.setToken('jwt_sample_token_67890');
       expect(api.token).toBe('jwt_sample_token_67890');
-      expect(localStorage.getItem('taskflow_token')).toBe('jwt_sample_token_67890');
+      expect(localStorage.getItem('taskflow_token')).toBeNull();
 
       api.setToken(null);
       expect(api.token).toBeNull();

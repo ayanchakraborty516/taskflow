@@ -11,7 +11,7 @@ export class UserController {
    * Retrieves users, optionally filtered by workspace membership or search query.
    */
   getUsers = asyncHandler(async (req, res) => {
-    const users = await this.service.getUsers(req.query);
+    const users = await this.service.getUsers({ search: req.validatedQuery?.search, workspaceId: req.workspace.id });
 
     return ApiResponse.success(
       res,
@@ -27,7 +27,7 @@ export class UserController {
    * Retrieves a single user by primary key ID.
    */
   getUserById = asyncHandler(async (req, res) => {
-    const user = await this.service.getUserById(req.params.id);
+    const user = await this.service.getUserById(req.params.id, req.workspace.id);
 
     return ApiResponse.success(
       res,

@@ -2,16 +2,15 @@ import bcrypt from 'bcryptjs';
 import prisma from '../src/database/prisma.client.js';
 
 async function main() {
-  console.log('Seeding TaskFlow production database...');
+  if (process.env.NODE_ENV === 'production') throw new Error('Demo seeding is disabled in production. Register your first account through the app.');
+  console.log('Seeding TaskFlow development database...');
 
   const hashedPassword = await bcrypt.hash('Password123!', 10);
 
   // 1. Create or upsert primary demo user
   const user = await prisma.user.upsert({
     where: { email: 'alex@taskflow.dev' },
-    update: {
-      password: hashedPassword,
-    },
+    update: {},
     create: {
       email: 'alex@taskflow.dev',
       name: 'Alex Mercer',

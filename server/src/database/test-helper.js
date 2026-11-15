@@ -1,5 +1,6 @@
 import prisma, { getPrismaClient } from './prisma.client.js';
 import logger from '../utils/logger.util.js';
+import { assertTestDatabaseUrl } from '../config/test-database.config.js';
 
 /**
  * Safely clears all data from the database in reverse foreign key order.
@@ -9,6 +10,7 @@ export const cleanDatabase = async (client = prisma) => {
   if (process.env.NODE_ENV !== 'test') {
     throw new Error('Refusing to clean database: NODE_ENV is not "test".');
   }
+  assertTestDatabaseUrl(process.env.DATABASE_URL);
 
   const db = client || getPrismaClient();
 

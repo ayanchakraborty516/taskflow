@@ -1,8 +1,10 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import { useAuth } from './AuthContext';
 
 const TaskDrawerContext = createContext(null);
 
 export const TaskDrawerProvider = ({ children }) => {
+  const { currentWorkspace, user } = useAuth();
   const [activeTaskId, setActiveTaskId] = useState(null);
   const [onUpdateCallback, setOnUpdateCallback] = useState(null);
 
@@ -19,6 +21,7 @@ export const TaskDrawerProvider = ({ children }) => {
     setActiveTaskId(null);
     setOnUpdateCallback(null);
   }, []);
+  useEffect(() => { closeDrawer(); }, [currentWorkspace?._id, user?._id, closeDrawer]);
 
   const triggerUpdate = useCallback(() => {
     if (onUpdateCallback) {

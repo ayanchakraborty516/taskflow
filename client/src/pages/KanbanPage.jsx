@@ -630,7 +630,7 @@ export const KanbanPage = () => {
         {/* Secondary Navigation & Controls Bar */}
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '14px', marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--color-surface-low)' }}>
           {/* Tabs: Board View vs List View */}
-          <div style={{ display: 'flex', gap: '6px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
             <button
               onClick={() => setViewMode('board')}
               style={{

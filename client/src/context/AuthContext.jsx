@@ -9,23 +9,28 @@ export const AuthProvider = ({ children }) => {
   const [workspaces, setWorkspaces] = useState([]);
   const [currentWorkspace, setCurrentWorkspace] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [sessionError, setSessionError] = useState(null);
   const toast = useToast();
 
-  const fetchCurrentUser = useCallback(async () => {
+  const fetchCurrentUser = useCallback(async (preferredWorkspaceId = null) => {
     try {
       setIsLoading(true);
+      setSessionError(null);
       const res = await api.get('/auth/me');
       if (res.success && res.user) {
         setUser(res.user);
         setWorkspaces(res.workspaces || []);
 
         // Pick workspace: stored in api, or user.currentWorkspace, or first in list
-        const activeWsId = api.workspaceId || res.user.currentWorkspace;
+        const activeWsId = preferredWorkspaceId || api.workspaceId || res.user.currentWorkspaceId;
         const matched = res.workspaces?.find((w) => w._id === activeWsId) || res.workspaces?.[0];
 
         if (matched) {
           setCurrentWorkspace(matched);
           api.setWorkspaceId(matched._id);
+        } else {
+          setCurrentWorkspace(null);
+          api.setWorkspaceId(null);
         }
       } else {
         setUser(null);
@@ -34,6 +39,10 @@ export const AuthProvider = ({ children }) => {
         api.setWorkspaceId(null);
       }
     } catch (err) {
+      if (err.status !== 401) {
+        setSessionError(err.message || 'Unable to load your workspace.');
+        return;
+      }
       setUser(null);
       setWorkspaces([]);
       setCurrentWorkspace(null);
@@ -47,6 +56,7 @@ export const AuthProvider = ({ children }) => {
     fetchCurrentUser();
 
     const handleUnauthorized = () => {
+      setSessionError(null);
       setUser(null);
       setWorkspaces([]);
       setCurrentWorkspace(null);
@@ -84,7 +94,8 @@ export const AuthProvider = ({ children }) => {
     try {
       await api.post('/auth/logout');
     } catch (e) {
-      // Continue cleanup on client
+      toast.error('Sign out could not reach the server. Please retry when connected.');
+      return;
     }
     setUser(null);
     setWorkspaces([]);
@@ -94,19 +105,20 @@ export const AuthProvider = ({ children }) => {
     toast.info('You have logged out.');
   };
 
-  const switchWorkspace = (workspaceId) => {
+  const switchWorkspace = async (workspaceId) => {
     const target = workspaces.find((w) => w._id === workspaceId);
     if (target) {
-      setCurrentWorkspace(target);
-      api.setWorkspaceId(target._id);
-      // Persist to user record in background
-      api.put('/auth/profile', { currentWorkspace: target._id }).catch(() => {});
-      toast.info(`Switched to workspace: ${target.name}`);
+      try {
+        await api.put('/auth/profile', { currentWorkspace: target._id });
+        api.setWorkspaceId(target._id);
+        setCurrentWorkspace(target);
+        toast.info(`Switched to workspace: ${target.name}`);
+      } catch (error) { toast.error(error.message); }
     }
   };
 
-  const refreshUser = async () => {
-    await fetchCurrentUser();
+  const refreshUser = async (preferredWorkspaceId = null) => {
+    await fetchCurrentUser(preferredWorkspaceId);
   };
 
   return (
@@ -116,6 +128,7 @@ export const AuthProvider = ({ children }) => {
         workspaces,
         currentWorkspace,
         isLoading,
+        sessionError,
         isAuthenticated: !!user,
         login,
         register,

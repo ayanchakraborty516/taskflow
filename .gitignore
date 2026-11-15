@@ -40,4 +40,8 @@ Thumbs.db
 # Coverage directory used by testing tools
 coverage/
 .nyc_output/
+.tmp/
+.vercel/
+playwright-report/
+test-results/
 

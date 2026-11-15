@@ -1,6 +1,17 @@
 import { verifyAccessToken, sanitizeUser } from '../utils/token.util.js';
 import { UnauthorizedError } from '../utils/api-error.util.js';
-import userRepository from '../repositories/user.repository.js';
+import prisma from '../database/prisma.client.js';
+
+export const authenticateToken = async (token) => {
+  const decoded = verifyAccessToken(token);
+  if (!decoded.sid || !decoded.id) throw new UnauthorizedError('Invalid session. Please log in again.');
+  const session = await prisma.refreshToken.findFirst({
+    where: { id: decoded.sid, userId: decoded.id, revokedAt: null, expiresAt: { gt: new Date() } },
+    include: { user: true },
+  });
+  if (!session?.user?.isActive) throw new UnauthorizedError('Session expired. Please log in again.');
+  return sanitizeUser(session.user);
+};
 
 /**
  * Extracts and verifies JWT credentials from HTTP-only cookie or Bearer header.
@@ -9,11 +20,10 @@ import userRepository from '../repositories/user.repository.js';
 export const authenticate = async (req, res, next) => {
   let token;
 
-  // Check HTTP-only cookie first, then Bearer Authorization header
-  if (req.cookies && req.cookies.token) {
-    token = req.cookies.token;
-  } else if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
+  if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
     token = req.headers.authorization.split(' ')[1];
+  } else if (req.cookies && req.cookies.token) {
+    token = req.cookies.token;
   }
 
   if (!token) {
@@ -21,8 +31,7 @@ export const authenticate = async (req, res, next) => {
   }
 
   try {
-    const decoded = verifyAccessToken(token);
-    const user = await userRepository.findById(decoded.id);
+    const user = await authenticateToken(token);
 
     if (!user || !user.isActive) {
       return next(new UnauthorizedError('The user belonging to this token no longer exists or is inactive.'));
@@ -34,6 +43,7 @@ export const authenticate = async (req, res, next) => {
 
     next();
   } catch (error) {
+    if (!['TokenExpiredError', 'JsonWebTokenError', 'NotBeforeError'].includes(error.name) && !(error instanceof UnauthorizedError)) return next(error);
     if (error.name === 'TokenExpiredError') {
       return next(new UnauthorizedError('Session expired. Please log in again.'));
     }

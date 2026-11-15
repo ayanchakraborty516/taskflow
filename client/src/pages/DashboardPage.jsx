@@ -169,7 +169,7 @@ export const DashboardPage = () => {
             </h2>
           </div>
           <p style={{ fontSize: '14px', color: 'var(--color-on-surface-variant)', maxWidth: '720px', lineHeight: 1.5 }}>
-            You haven't added any projects or tasks yet. TaskFlow gives your team Kanban boards, calendar milestones, threaded discussion comments, and real-time delivery notifications.
+            You haven't added any projects or tasks yet. TaskFlow gives your team Kanban boards, calendar milestones, task discussions, and in-app notifications.
           </p>
           <div style={{ display: 'flex', gap: '12px', marginTop: '6px' }}>
             <button className="btn btn-primary btn-sm" onClick={() => navigate('/projects')}>

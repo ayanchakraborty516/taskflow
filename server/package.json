@@ -6,11 +6,13 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "nodemon src/server.js",
+    "dev": "node --watch src/server.js",
     "prisma:generate": "prisma generate",
     "build": "prisma generate",
     "seed": "node prisma/seed.js",
-    "test": "node --experimental-vm-modules ../node_modules/jest/bin/jest.js --runInBand --detectOpenHandles --forceExit"
+    "db:migrate": "prisma migrate deploy",
+    "test:prepare": "node scripts/prepare-test-db.mjs",
+    "test": "node --experimental-vm-modules ../node_modules/jest/bin/jest.js --runInBand --detectOpenHandles"
   },
   "prisma": {
     "seed": "node prisma/seed.js"
@@ -28,11 +30,10 @@
     "pino-http": "^10.1.0",
     "prisma": "^5.14.0",
     "socket.io": "^4.7.5",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "jest": "^29.7.0",
-    "nodemon": "^3.1.0",
     "pino-pretty": "^11.1.0",
     "supertest": "^6.3.4"
   },
@@ -41,6 +42,7 @@
     "setupFiles": [
       "<rootDir>/tests/setup.js"
     ],
+    "setupFilesAfterEnv": ["<rootDir>/tests/teardown.js"],
     "testMatch": [
       "**/tests/**/*.test.js"
     ],

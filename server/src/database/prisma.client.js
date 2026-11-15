@@ -27,7 +27,7 @@ export const getPrismaClient = () => {
 
     if (isDev) {
       prismaInstance.$on('query', (e) => {
-        logger.debug({ query: e.query, params: e.params, duration: `${e.duration}ms` }, 'Prisma Query');
+        logger.debug({ duration: `${e.duration}ms` }, 'Prisma query completed');
       });
     }
   }

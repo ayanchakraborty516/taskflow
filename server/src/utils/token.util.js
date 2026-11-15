@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import env from '../config/env.config.js';
 
 const BCRYPT_SALT_ROUNDS = 10;
-const ACCESS_TOKEN_EXPIRY = env.JWT_EXPIRES_IN || '7d';
+const ACCESS_TOKEN_EXPIRY = env.JWT_EXPIRES_IN;
 const REFRESH_TOKEN_DAYS = 30;
 
 /**
@@ -31,10 +31,11 @@ export const hashToken = (token) => {
 /**
  * Generates a signed JWT access token.
  */
-export const generateAccessToken = (user) => {
+export const generateAccessToken = (user, sessionId) => {
   const payload = {
     id: user.id || user._id,
     email: user.email,
+    sid: sessionId,
   };
 
   return jwt.sign(payload, env.JWT_SECRET, {
@@ -61,7 +62,7 @@ export const generateRefreshToken = () => {
  * Verifies a JWT access token.
  */
 export const verifyAccessToken = (token) => {
-  return jwt.verify(token, env.JWT_SECRET);
+  return jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] });
 };
 
 /**
@@ -76,7 +77,7 @@ export const setAuthCookies = (res, accessToken, rawRefreshToken = null) => {
     httpOnly: true,
     secure: isProduction,
     sameSite,
-    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+    maxAge: Math.max(0, jwt.decode(accessToken).exp * 1000 - Date.now()),
     path: '/',
   });
 

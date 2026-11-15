@@ -16,12 +16,12 @@ export const authRouter = express.Router();
 // Public routes with rate limiting
 authRouter.post('/register', rateLimit(10, 60 * 1000), validate(registerValidator), authController.register);
 authRouter.post('/login', rateLimit(15, 60 * 1000), validate(loginValidator), authController.login);
-authRouter.post('/refresh', validate(refreshTokenValidator), authController.refreshToken);
+authRouter.post('/refresh', rateLimit(60, 60 * 1000), validate(refreshTokenValidator), authController.refreshToken);
 authRouter.post('/logout', authController.logout);
 
 // Protected routes requiring active session
 authRouter.get('/me', authenticate, authController.getMe);
 authRouter.put('/profile', authenticate, validate(updateProfileValidator), authController.updateProfile);
-authRouter.put('/password', authenticate, validate(changePasswordValidator), authController.changePassword);
+authRouter.put('/password', rateLimit(10, 60 * 1000), authenticate, validate(changePasswordValidator), authController.changePassword);
 
 export default authRouter;

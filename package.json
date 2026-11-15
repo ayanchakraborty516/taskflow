@@ -1,7 +1,8 @@
 {
   "name": "taskflow",
   "version": "1.0.0",
-  "description": "TaskFlow - Modern Project Management Web Application (MERN)",
+  "description": "TaskFlow - Team project management with React, Express and PostgreSQL",
+  "engines": { "node": ">=22.12.0 <23", "npm": ">=10" },
   "private": true,
   "workspaces": [
     "server",
@@ -15,14 +16,20 @@
     "build:server": "npm run build --workspace=server",
     "build:client": "npm run build --workspace=client",
     "build": "npm run build:server && npm run build:client",
+    "build:vercel": "node scripts/verify-deployment.mjs && npm run build:client",
+    "deploy:configure": "node scripts/configure-deployment.mjs",
+    "smoke": "node scripts/smoke.mjs",
     "test:server": "npm test --workspace=server",
     "test:client": "npm test --workspace=client",
     "test": "npm run test:server && npm run test:client",
+    "test:prepare": "npm run test:prepare --workspace=server",
+    "db:migrate": "npm run db:migrate --workspace=server",
+    "check": "npm test && npm run build",
     "seed": "npm run seed --workspace=server"
   },
   "keywords": [
     "taskflow",
-    "mern",
+    "postgresql",
     "project-management",
     "kanban"
   ],

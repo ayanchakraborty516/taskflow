@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { api } from '../api/client';
 import { useTaskDrawer } from '../context/TaskDrawerContext';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
+import { useDialog } from '../hooks/useDialog';
 
 export const TaskDrawer = ({ members = [] }) => {
   const { user, currentWorkspace } = useAuth();
@@ -20,14 +21,18 @@ export const TaskDrawer = ({ members = [] }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
   const toast = useToast();
+  const dialogRef = useDialog(!!activeTaskId, closeDrawer);
+  const loadVersion = useRef(0);
 
   const fetchTaskDetails = useCallback(async (id) => {
+    const version = ++loadVersion.current;
     try {
       setIsLoading(true);
       const [taskRes, commentsRes] = await Promise.all([
         api.get(`/tasks/${id}`),
         api.get(`/comments/task/${id}`),
       ]);
+      if (version !== loadVersion.current) return;
 
       if (taskRes.success) {
         setTask(taskRes.task);
@@ -39,10 +44,11 @@ export const TaskDrawer = ({ members = [] }) => {
         setComments(commentsRes.comments || []);
       }
     } catch (error) {
+      if (version !== loadVersion.current) return;
       toast.error('Failed to load task details.');
       closeDrawer();
     } finally {
-      setIsLoading(false);
+      if (version === loadVersion.current) setIsLoading(false);
     }
   }, [closeDrawer, toast]);
 
@@ -55,6 +61,7 @@ export const TaskDrawer = ({ members = [] }) => {
       setIsEditingDesc(false);
       setIsEditingTitle(false);
     }
+    return () => { loadVersion.current++; };
   }, [activeTaskId, fetchTaskDetails]);
 
   if (!activeTaskId) return null;
@@ -126,7 +133,7 @@ export const TaskDrawer = ({ members = [] }) => {
     try {
       setIsSubmittingComment(true);
       const res = await api.post('/comments', {
-        task: task._id,
+        taskId: task._id,
         content: newComment.trim(),
       });
       if (res.success) {
@@ -134,7 +141,7 @@ export const TaskDrawer = ({ members = [] }) => {
         setNewComment('');
       }
     } catch (error) {
-      toast.error('Failed to post comment.');
+      toast.error(error.message || 'Failed to post comment.');
     } finally {
       setIsSubmittingComment(false);
     }
@@ -166,9 +173,13 @@ export const TaskDrawer = ({ members = [] }) => {
     }
   };
 
-  const handleCopyLink = () => {
-    navigator.clipboard.writeText(window.location.href);
-    toast.success('Task link copied to clipboard!');
+  const handleCopyLink = async () => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('task', task._id);
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      toast.success('Task link copied to clipboard!');
+    } catch { toast.error('Could not copy the link. Please allow clipboard access.'); }
   };
 
   // Subtask progress
@@ -178,7 +189,7 @@ export const TaskDrawer = ({ members = [] }) => {
 
   return (
     <div className="drawer-backdrop" onClick={closeDrawer}>
-      <aside className="drawer" onClick={(e) => e.stopPropagation()}>
+      <aside ref={dialogRef} role="dialog" aria-modal="true" aria-label="Task details" className="drawer" onClick={(e) => e.stopPropagation()}>
         {isLoading || !task ? (
           <div style={{ padding: '30px' }}>
             <div className="skeleton" style={{ height: '32px', width: '60%', marginBottom: '20px' }} />

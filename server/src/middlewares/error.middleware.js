@@ -3,7 +3,8 @@ import { ApiError } from '../utils/api-error.util.js';
 import logger from '../utils/logger.util.js';
 
 export const errorMiddleware = (err, req, res, next) => {
-  let statusCode = err.statusCode || 500;
+  if (res.headersSent) return next(err);
+  let statusCode = err.statusCode || err.status || 500;
   let message = err.message || 'Internal Server Error';
   let errors = err.errors || [];
 
@@ -49,11 +50,16 @@ export const errorMiddleware = (err, req, res, next) => {
 
   if (statusCode >= 500) {
     logger.error({ err, path: req.originalUrl, method: req.method }, 'Unhandled Server Error');
+    message = 'Something went wrong. Please try again later.';
+    errors = [];
   }
+  if (err.type === 'entity.parse.failed') message = 'Request body must be valid JSON.';
+  if (err.type === 'entity.too.large') message = 'Request body is too large.';
 
   return res.status(statusCode).json({
     success: false,
     message,
+    requestId: req.id,
     ...(errors.length > 0 ? { errors } : {}),
   });
 };

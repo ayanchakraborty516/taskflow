@@ -8,7 +8,7 @@ import env from '../config/env.config.js';
  * @param {number} maxRequests - Max requests allowed within windowMs (default: 20)
  * @param {number} windowMs - Time window in milliseconds (default: 60,000ms = 1 minute)
  */
-export const rateLimit = (maxRequests = 20, windowMs = 60 * 1000) => {
+export const rateLimit = (maxRequests = 20, windowMs = 60 * 1000, { enabled = env.NODE_ENV !== 'test' } = {}) => {
   const ipHits = new Map();
 
   // Periodic cleanup of expired entries every 5 minutes
@@ -25,21 +25,26 @@ export const rateLimit = (maxRequests = 20, windowMs = 60 * 1000) => {
   }, 5 * 60 * 1000).unref();
 
   return (req, res, next) => {
-    if (env.NODE_ENV === 'test') {
+    if (!enabled) {
       return next();
     }
 
-    const ip = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
     const now = Date.now();
 
     const timestamps = (ipHits.get(ip) || []).filter((time) => now - time < windowMs);
 
     if (timestamps.length >= maxRequests) {
+      res.setHeader('Retry-After', Math.max(1, Math.ceil((timestamps[0] + windowMs - now) / 1000)));
       return next(
         new TooManyRequestsError('Too many attempts from this IP. Please try again after a minute.')
       );
     }
 
+    if (!ipHits.has(ip) && ipHits.size >= 10000) {
+      res.setHeader('Retry-After', Math.ceil(windowMs / 1000));
+      return next(new TooManyRequestsError());
+    }
     timestamps.push(now);
     ipHits.set(ip, timestamps);
 

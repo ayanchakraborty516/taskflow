@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../api/client';
 import { useToast } from '../context/ToastContext';
+import { useDialog } from '../hooks/useDialog';
 
 export const ProjectModal = ({ isOpen, onClose, projectToEdit, members = [], onSuccess }) => {
   const [name, setName] = useState('');
@@ -13,6 +14,7 @@ export const ProjectModal = ({ isOpen, onClose, projectToEdit, members = [], onS
   const [icon, setIcon] = useState('folder');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const toast = useToast();
+  const dialogRef = useDialog(isOpen, onClose);
 
   useEffect(() => {
     if (projectToEdit) {
@@ -81,7 +83,7 @@ export const ProjectModal = ({ isOpen, onClose, projectToEdit, members = [], onS
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={projectToEdit ? 'Edit project' : 'Create project'} className="modal-content" onClick={(e) => e.stopPropagation()}>
         <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--color-outline-variant)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <h2 style={{ fontFamily: 'var(--font-headline)', fontSize: '18px', fontWeight: 600 }}>
             {projectToEdit ? 'Edit Project' : 'Create New Project'}

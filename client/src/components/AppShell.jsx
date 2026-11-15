@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Outlet, Navigate } from 'react-router-dom';
+import { Outlet, Navigate, useLocation } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { TaskDrawer } from './TaskDrawer';
@@ -7,9 +7,12 @@ import { TaskModal } from './TaskModal';
 import { CommandPalette } from './CommandPalette';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
+import { useTaskDrawer } from '../context/TaskDrawerContext';
 
 export const AppShell = () => {
   const { isAuthenticated, isLoading, currentWorkspace } = useAuth();
+  const location = useLocation();
+  const { openDrawer } = useTaskDrawer();
   const [projects, setProjects] = useState([]);
   const [members, setMembers] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -19,6 +22,7 @@ export const AppShell = () => {
 
   const fetchShellData = useCallback(async () => {
     if (!currentWorkspace) return;
+    const workspaceId = currentWorkspace._id;
     try {
       const [projRes, wsRes, notifRes] = await Promise.all([
         api.get('/projects'),
@@ -26,6 +30,7 @@ export const AppShell = () => {
         api.get('/notifications?unreadOnly=true'),
       ]);
 
+      if (api.workspaceId !== workspaceId) return;
       if (projRes.success) setProjects(projRes.projects || []);
       if (wsRes.success) setMembers(wsRes.workspace.members || []);
       if (notifRes.success) setUnreadCount(notifRes.unreadCount || 0);
@@ -36,9 +41,20 @@ export const AppShell = () => {
 
   useEffect(() => {
     if (currentWorkspace) {
+      setProjects([]);
+      setMembers([]);
+      setUnreadCount(0);
+      setIsTaskModalOpen(false);
+      setIsCommandPaletteOpen(false);
       fetchShellData();
     }
   }, [currentWorkspace, fetchShellData]);
+
+  useEffect(() => { setIsMobileSidebarOpen(false); }, [location.pathname]);
+  useEffect(() => {
+    const taskId = new URLSearchParams(location.search).get('task');
+    if (taskId && currentWorkspace) openDrawer(taskId);
+  }, [location.search, currentWorkspace?._id, openDrawer]);
 
   // Global keydown listener for Cmd+K / Ctrl+K
   useEffect(() => {
@@ -94,8 +110,8 @@ export const AppShell = () => {
         onToggleMobileSidebar={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
       />
 
-      <main className="main-content">
-        <Outlet context={{ projects, members, refreshShellData: fetchShellData }} />
+      <main className="main-content" id="main-content" tabIndex={-1}>
+        <Outlet key={currentWorkspace?._id} context={{ projects, members, refreshShellData: fetchShellData }} />
       </main>
 
       {/* Global Slide-out Task Detail Drawer */}

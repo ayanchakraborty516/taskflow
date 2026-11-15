@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { api } from '../api/client';
 import { useToast } from '../context/ToastContext';
+import { useDialog } from '../hooks/useDialog';
 
 export const TaskModal = ({ isOpen, onClose, projects = [], members = [], defaultProjectId, defaultStatus = 'todo', onSuccess }) => {
   const [title, setTitle] = useState('');
@@ -13,6 +14,13 @@ export const TaskModal = ({ isOpen, onClose, projects = [], members = [], defaul
   const [labelsStr, setLabelsStr] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const toast = useToast();
+  const dialogRef = useDialog(isOpen, onClose);
+  useEffect(() => {
+    if (!isOpen) return;
+    setProjectId(defaultProjectId || projects[0]?._id || '');
+    setStatus(defaultStatus);
+    setTitle(''); setDescription(''); setLabelsStr(''); setAssignee(''); setDueDate(''); setPriority('medium');
+  }, [isOpen, defaultProjectId, defaultStatus]);
 
   if (!isOpen) return null;
 
@@ -64,7 +72,7 @@ export const TaskModal = ({ isOpen, onClose, projects = [], members = [], defaul
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Create task" className="modal-content" onClick={(e) => e.stopPropagation()}>
         <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--color-outline-variant)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <h2 style={{ fontFamily: 'var(--font-headline)', fontSize: '18px', fontWeight: 600 }}>Create New Task</h2>
           <button className="btn btn-ghost" onClick={onClose} style={{ padding: '4px' }}>

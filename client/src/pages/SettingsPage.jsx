@@ -63,6 +63,7 @@ export const SettingsPage = () => {
       setIsUpdatingPassword(true);
       const res = await api.put('/auth/password', { currentPassword, newPassword });
       if (res.success) {
+        api.setToken(res.token);
         toast.success('Password updated successfully!');
         setCurrentPassword('');
         setNewPassword('');
@@ -104,8 +105,7 @@ export const SettingsPage = () => {
       if (res.success) {
         toast.success(res.message);
         setJoinCode('');
-        await refreshUser();
-        switchWorkspace(res.workspace._id);
+        await refreshUser(res.workspace._id);
       }
     } catch (error) {
       toast.error(error.message || 'Invalid invite code.');
@@ -123,8 +123,7 @@ export const SettingsPage = () => {
       if (res.success) {
         toast.success('New workspace created!');
         setNewWsName('');
-        await refreshUser();
-        switchWorkspace(res.workspace._id);
+        await refreshUser(res.workspace._id);
       }
     } catch (error) {
       toast.error(error.message || 'Could not create workspace.');
@@ -232,8 +231,9 @@ export const SettingsPage = () => {
             <form onSubmit={handleUpdatePassword} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
                 <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Current Password</label>
+                  <label htmlFor="current-password" className="form-label">Current Password</label>
                   <input
+                    id="current-password" autoComplete="current-password"
                     type="password"
                     className="form-input"
                     value={currentPassword}
@@ -242,8 +242,9 @@ export const SettingsPage = () => {
                   />
                 </div>
                 <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">New Password</label>
+                  <label htmlFor="new-password" className="form-label">New Password (12+ characters)</label>
                   <input
+                    id="new-password" autoComplete="new-password" minLength={12} maxLength={72}
                     type="password"
                     className="form-input"
                     value={newPassword}

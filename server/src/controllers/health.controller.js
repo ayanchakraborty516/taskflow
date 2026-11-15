@@ -3,6 +3,7 @@ import { asyncHandler } from '../utils/async-handler.util.js';
 import { checkDatabaseHealth } from '../database/prisma.client.js';
 
 export class HealthController {
+  live = (req, res) => res.json({ success: true, status: 'alive' });
   check = asyncHandler(async (req, res) => {
     const dbHealth = await checkDatabaseHealth();
     const isHealthy = dbHealth.status === 'healthy';
@@ -14,9 +15,10 @@ export class HealthController {
         app: 'TaskFlow API Server',
         timestamp: new Date().toISOString(),
         uptime: process.uptime(),
-        database: dbHealth,
+        database: { status: dbHealth.status, latencyMs: dbHealth.latencyMs },
       },
-      isHealthy ? 'TaskFlow API and database are healthy' : 'Database connectivity issue'
+      isHealthy ? 'TaskFlow API and database are healthy' : 'Database connectivity issue',
+      isHealthy ? 200 : 503
     );
   });
 }

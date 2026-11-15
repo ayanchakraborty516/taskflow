@@ -62,7 +62,10 @@ export const Header = ({ onOpenNewTask, onOpenCommandPalette, unreadCount = 0, o
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-        <button className="btn btn-primary" onClick={onOpenNewTask}>
+        <button className="btn btn-ghost mobile-search-btn" aria-label="Search tasks and projects" onClick={onOpenCommandPalette}>
+          <span className="material-symbols-outlined" aria-hidden="true">search</span>
+        </button>
+        <button className="btn btn-primary header-new-task" aria-label="New task" onClick={onOpenNewTask}>
           <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>add</span>
           <span>New Task</span>
         </button>
@@ -90,7 +93,7 @@ export const Header = ({ onOpenNewTask, onOpenCommandPalette, unreadCount = 0, o
           )}
         </button>
 
-        <div
+        <button type="button"
           onClick={() => navigate('/settings')}
           style={{ cursor: 'pointer' }}
           title="Account settings"
@@ -100,7 +103,7 @@ export const Header = ({ onOpenNewTask, onOpenCommandPalette, unreadCount = 0, o
           ) : (
             <div className="avatar avatar-md">{user?.name?.[0] || 'U'}</div>
           )}
-        </div>
+        </button>
       </div>
     </header>
   );

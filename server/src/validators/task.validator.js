@@ -90,13 +90,13 @@ export const subtaskInputSchema = z
     id: z.string().trim().min(1).max(50).optional(),
     _id: z.string().trim().min(1).max(50).optional(),
     title: z
-      .string({ required_error: 'Subtask title is required' })
+      .string({ error: 'Subtask title is required' })
       .trim()
       .min(1, 'Subtask title cannot be empty')
       .max(200, 'Subtask title cannot exceed 200 characters'),
     completed: z.boolean().optional().default(false),
     order: z
-      .number({ invalid_type_error: 'Subtask order must be a number' })
+      .number({ error: 'Subtask order must be a number' })
       .int('Subtask order must be an integer')
       .min(0, 'Subtask order cannot be negative')
       .optional()
@@ -126,7 +126,7 @@ export const taskLabelsSchema = z
 export const createTaskSchema = z
   .object({
     title: z
-      .string({ required_error: 'Task title is required' })
+      .string({ error: 'Task title is required' })
       .trim()
       .min(1, 'Task title is required')
       .max(200, 'Task title cannot exceed 200 characters'),
@@ -140,13 +140,13 @@ export const createTaskSchema = z
     projectId: z.string().trim().min(1, 'Project ID cannot be empty').max(50).optional(),
     status: z
       .enum(ALL_TASK_STATUSES, {
-        errorMap: () => ({ message: `Status must be one of: ${ALL_TASK_STATUSES.join(', ')}` }),
+        error: () => ({ message: `Status must be one of: ${ALL_TASK_STATUSES.join(', ')}` }),
       })
       .optional()
       .default('todo'),
     priority: z
       .enum(ALL_TASK_PRIORITIES, {
-        errorMap: () => ({ message: `Priority must be one of: ${ALL_TASK_PRIORITIES.join(', ')}` }),
+        error: () => ({ message: `Priority must be one of: ${ALL_TASK_PRIORITIES.join(', ')}` }),
       })
       .optional()
       .default('medium'),
@@ -155,7 +155,7 @@ export const createTaskSchema = z
     dueDate: taskDateSchema.optional().nullable(),
     labels: taskLabelsSchema.optional().default([]),
     order: z
-      .number({ invalid_type_error: 'Order must be a number' })
+      .number({ error: 'Order must be a number' })
       .int('Order must be an integer')
       .min(0, 'Order cannot be negative')
       .optional()
@@ -245,12 +245,12 @@ export const updateTaskSchema = z
     projectId: z.string().trim().min(1, 'Project ID cannot be empty').max(50).optional(),
     status: z
       .enum(ALL_TASK_STATUSES, {
-        errorMap: () => ({ message: `Status must be one of: ${ALL_TASK_STATUSES.join(', ')}` }),
+        error: () => ({ message: `Status must be one of: ${ALL_TASK_STATUSES.join(', ')}` }),
       })
       .optional(),
     priority: z
       .enum(ALL_TASK_PRIORITIES, {
-        errorMap: () => ({ message: `Priority must be one of: ${ALL_TASK_PRIORITIES.join(', ')}` }),
+        error: () => ({ message: `Priority must be one of: ${ALL_TASK_PRIORITIES.join(', ')}` }),
       })
       .optional(),
     assignee: z.string().trim().min(1, 'Assignee ID cannot be empty').max(50).nullable().optional(),
@@ -258,7 +258,7 @@ export const updateTaskSchema = z
     dueDate: taskDateSchema.optional().nullable(),
     labels: taskLabelsSchema.optional(),
     order: z
-      .number({ invalid_type_error: 'Order must be a number' })
+      .number({ error: 'Order must be a number' })
       .int('Order must be an integer')
       .min(0, 'Order cannot be negative')
       .optional(),
@@ -337,15 +337,15 @@ export const moveTaskValidator = {
   body: z
     .object({
       status: z.enum(ALL_TASK_STATUSES, {
-        errorMap: () => ({ message: `Status must be one of: ${ALL_TASK_STATUSES.join(', ')}` }),
+        error: () => ({ message: `Status must be one of: ${ALL_TASK_STATUSES.join(', ')}` }),
       }),
       newOrder: z
-        .number({ invalid_type_error: 'newOrder must be a number' })
+        .number({ error: 'newOrder must be a number' })
         .int('newOrder must be an integer')
         .min(0, 'newOrder cannot be negative')
         .optional(),
       order: z
-        .number({ invalid_type_error: 'order must be a number' })
+        .number({ error: 'order must be a number' })
         .int('order must be an integer')
         .min(0, 'order cannot be negative')
         .optional(),
@@ -393,7 +393,7 @@ export const batchReorderTasksValidator = {
             _id: z.string().trim().min(1, 'Task ID cannot be empty').optional(),
             status: z.enum(ALL_TASK_STATUSES).optional(),
             order: z
-              .number({ invalid_type_error: 'Order must be a number' })
+              .number({ error: 'Order must be a number' })
               .int('Order must be an integer')
               .min(0, 'Order cannot be negative')
               .optional(),
@@ -438,13 +438,13 @@ export const createSubtaskValidator = {
   }),
   body: z.object({
     title: z
-      .string({ required_error: 'Subtask title is required' })
+      .string({ error: 'Subtask title is required' })
       .trim()
       .min(1, 'Subtask title cannot be empty')
       .max(200, 'Subtask title cannot exceed 200 characters'),
     completed: z.boolean().optional().default(false),
     order: z
-      .number({ invalid_type_error: 'Subtask order must be a number' })
+      .number({ error: 'Subtask order must be a number' })
       .int('Subtask order must be an integer')
       .min(0, 'Subtask order cannot be negative')
       .optional()

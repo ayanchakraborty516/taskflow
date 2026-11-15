@@ -18,8 +18,8 @@ export class UserService {
   /**
    * Retrieves a single user by primary key ID.
    */
-  async getUserById(id) {
-    const user = await this.userRepo.findById(id);
+  async getUserById(id, workspaceId) {
+    const user = await this.userRepo.findWorkspaceUser(id, workspaceId);
     if (!user) {
       throw new NotFoundError('User not found.');
     }
