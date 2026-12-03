@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import env from '../config/env.config.js';
 import logger from '../utils/logger.util.js';
+import { assertMigrationsApplied } from './migration-state.js';
 
 let prismaInstance = null;
 
@@ -44,6 +45,7 @@ export const connectDatabase = async () => {
   const start = Date.now();
   const client = getPrismaClient();
   await client.$connect();
+  if (env.NODE_ENV === 'production') await assertMigrationsApplied(client);
   const latencyMs = Date.now() - start;
   logger.info({ latencyMs }, 'Database connected successfully.');
   return { connected: true, latencyMs };

@@ -45,3 +45,9 @@ coverage/
 playwright-report/
 test-results/
 
+# Private database backups and provider-local configuration
+.backups/
+*.dump
+*.backup
+.neon
+

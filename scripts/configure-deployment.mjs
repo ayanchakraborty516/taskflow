@@ -16,6 +16,8 @@ for (const name of ['../vercel.json', '../client/vercel.json']) {
   const filename = fileURLToPath(new URL(name, import.meta.url));
   const config = JSON.parse(fs.readFileSync(filename, 'utf8'));
   config.rewrites.find((rule) => rule.source === '/api/:path*').destination = `${origin}/api/:path*`;
+  const csp = config.headers.flatMap((rule) => rule.headers).find((header) => header.key === 'Content-Security-Policy');
+  csp.value = csp.value.replace(/connect-src[^;]+/, `connect-src 'self' ${origin} ${origin.replace('https:', 'wss:')}`);
   fs.writeFileSync(filename, JSON.stringify(config, null, 2) + '\n');
 }
 console.log(`Vercel API proxy configured for ${origin}. Set CLIENT_URL on the backend to your exact Vercel origin.`);

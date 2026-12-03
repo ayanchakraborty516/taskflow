@@ -23,7 +23,9 @@
     "test:client": "npm test --workspace=client",
     "test": "npm run test:server && npm run test:client",
     "test:prepare": "npm run test:prepare --workspace=server",
-    "db:migrate": "npm run db:migrate --workspace=server",
+    "db:migrate": "node server/scripts/prisma-command.mjs deploy",
+    "db:status": "node server/scripts/prisma-command.mjs status",
+    "db:backup": "node server/scripts/backup-database.mjs",
     "check": "npm test && npm run build",
     "seed": "npm run seed --workspace=server"
   },

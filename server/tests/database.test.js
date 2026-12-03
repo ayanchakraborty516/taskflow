@@ -28,7 +28,7 @@ describe('Database and Repository Foundation Integration Tests', () => {
     it('checkDatabaseHealth should return healthy status and target taskflow_test', async () => {
       const health = await checkDatabaseHealth();
       expect(health.status).toBe('healthy');
-      expect(health.database).toBe('taskflow_test');
+      expect(health.database).toBe(decodeURIComponent(new URL(process.env.DATABASE_URL).pathname.slice(1)));
       expect(typeof health.latencyMs).toBe('number');
       expect(health.latencyMs).toBeGreaterThanOrEqual(0);
     });

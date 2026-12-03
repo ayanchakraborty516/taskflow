@@ -7,4 +7,5 @@ process.env.JWT_EXPIRES_IN = '15m';
 
 // Ensure test executions target the isolated taskflow_test database
 process.env.DATABASE_URL = getTestDatabaseUrl();
+process.env.DIRECT_URL = process.env.DATABASE_URL;
 process.env.CLIENT_URL = 'http://localhost:5173';

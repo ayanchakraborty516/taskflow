@@ -28,5 +28,11 @@ export const envSchema = z.object({
       ctx.addIssue({ code: 'custom', path: ['JWT_SECRET'], message: 'Generate a unique random production secret of at least 32 characters' });
     }
     if (!env.DATABASE_URL) ctx.addIssue({ code: 'custom', path: ['DATABASE_URL'], message: 'DATABASE_URL must be explicitly configured in production' });
+    if (env.DATABASE_URL && URL.canParse(env.DATABASE_URL)) {
+      const database = new URL(env.DATABASE_URL);
+      if (!['localhost', '127.0.0.1', '[::1]'].includes(database.hostname) && !['require', 'verify-ca', 'verify-full'].includes(database.searchParams.get('sslmode'))) {
+        ctx.addIssue({ code: 'custom', path: ['DATABASE_URL'], message: 'Remote production PostgreSQL connections must require TLS' });
+      }
+    }
   }
 }).transform((env) => ({ ...env, DATABASE_URL: env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/taskflow?schema=public' }));

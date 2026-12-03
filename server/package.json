@@ -7,10 +7,12 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "prisma:generate": "prisma generate",
-    "build": "prisma generate",
+    "prisma:generate": "node scripts/prisma-command.mjs generate",
+    "build": "node scripts/prisma-command.mjs generate",
     "seed": "node prisma/seed.js",
-    "db:migrate": "prisma migrate deploy",
+    "db:migrate": "node scripts/prisma-command.mjs deploy",
+    "db:status": "node scripts/prisma-command.mjs status",
+    "db:backup": "node scripts/backup-database.mjs",
     "test:prepare": "node scripts/prepare-test-db.mjs",
     "test": "node --experimental-vm-modules ../node_modules/jest/bin/jest.js --runInBand --detectOpenHandles"
   },

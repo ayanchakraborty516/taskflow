@@ -14,10 +14,11 @@ describe('Production security regressions', () => {
 
   test('production refuses default secrets, insecure origins and a missing database', () => {
     expect(envSchema.safeParse({ NODE_ENV: 'production' }).success).toBe(false);
-    const config = { NODE_ENV: 'production', DATABASE_URL: 'postgresql://user:pass@db/taskflow', JWT_SECRET: 'a'.repeat(64), CLIENT_URL: 'https://taskflow.example.org' };
+    const config = { NODE_ENV: 'production', DATABASE_URL: 'postgresql://user:pass@db/taskflow?sslmode=require', JWT_SECRET: 'a'.repeat(64), CLIENT_URL: 'https://taskflow.example.org' };
     expect(envSchema.safeParse(config).success).toBe(true);
     expect(envSchema.safeParse({ ...config, CLIENT_URL: '*' }).success).toBe(false);
     expect(envSchema.safeParse({ ...config, CLIENT_URL: 'http://localhost:5173' }).success).toBe(false);
+    expect(envSchema.safeParse({ ...config, DATABASE_URL: 'postgresql://user:pass@db/taskflow' }).success).toBe(false);
   });
 
   test('test database guard rejects production names', () => {

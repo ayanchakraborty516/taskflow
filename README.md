@@ -26,7 +26,7 @@ The browser calls `/api` on the frontend origin. Vercel proxies those requests t
 npm run deploy:configure -- https://your-actual-backend.onrender.com
 ```
 
-No production services are created by these scripts. The Render template uses paid service and database plans; review them before creating resources.
+No production services are created by these scripts. The Render template targets the existing free backend and accepts Neon connection strings through secret environment variables. Production migrations run separately and require owner authorization plus a verified backup.
 
 ## Build and validate
 
@@ -67,7 +67,7 @@ The GitHub Actions workflow creates an isolated PostgreSQL service, applies all 
 - `server/prisma`: database schema, tracked migrations, and development seed.
 - `server/tests`: integration, validation, repository, and security regressions.
 - `vercel.json`, `client/vercel.json`: root or client-directory Vercel configuration.
-- `render.yaml`: separate backend and managed PostgreSQL configuration.
+- `render.yaml`: Render backend configuration; Neon hosts PostgreSQL separately.
 
 ## Security and operational behavior
 
