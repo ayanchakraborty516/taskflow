@@ -2,6 +2,7 @@ services:
   - type: web
     name: taskflow-2
     runtime: node
+    branch: main
     # Existing free service. Upgrade only after the owner approves the cost.
     plan: free
     rootDir: .
