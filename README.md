@@ -1,131 +1,83 @@
-# TaskFlow 2.0 — Production-Grade SaaS Foundation
+# TaskFlow
 
-TaskFlow 2.0 is a multi-tenant workspace and project management platform designed for engineering, product, and operations teams to organize initiatives, tasks, collaboration, notifications, and velocity metrics.
+TaskFlow is a team project management app built with React 18, Vite 8, Express 5, Prisma, and PostgreSQL. It includes workspaces, role-based membership, projects, Kanban boards, tasks, subtasks, comments, notifications, a calendar, and a dashboard.
 
----
+## Run locally
 
-## 1. Technology Stack
+Use Node.js 22.12+ (22.x) and PostgreSQL 17 or newer.
 
-| Layer                  | Technology        | Version        | Purpose                                              |
-| :--------------------- | :---------------- | :------------- | :--------------------------------------------------- |
-| **Runtime**            | Node.js           | `22.x LTS`     | Enterprise ES Modules runtime                        |
-| **Backend**            | Express           | `5.0.1`        | Modular HTTP server & middleware foundation          |
-| **Database**           | PostgreSQL        | `18.x`         | Primary relational persistent data store             |
-| **ORM (Planned)**      | Prisma ORM        | `5.22.0`       | Type-safe schema, migrations, and query generation   |
-| **Frontend**           | React             | `18.3.1`       | Declarative user interface library                   |
-| **Bundler**            | Vite              | `6.0.3`        | High-performance frontend build pipeline             |
-| **Styling**            | Tailwind CSS      | `3.4.17`       | Utility-first design tokens & dark premium theme     |
-| **Routing**            | React Router      | `6.28.0`       | Client-side routing with HTML5 history navigation    |
-| **Icons**              | Lucide React      | `0.468.0`      | Accessible SVG icon system                           |
-| **Testing**            | Vitest            | `2.1.8`        | Native ESM test runner for server and client         |
-| **Linter / Formatter** | ESLint + Prettier | `9.16` / `3.4` | Code quality, flat config, and deterministic styling |
+1. Run `npm ci` at the repository root.
+2. Copy `server/.env.example` to `server/.env`, then set `DATABASE_URL` for your development database.
+3. Create that database in PostgreSQL and run `npm run db:migrate`.
+4. In separate terminals, run `npm run dev:server` and `npm run dev:client`.
+5. Open `http://localhost:5173` and register your first account.
 
----
+On Windows PowerShell, use `npm.cmd` if your execution policy blocks `npm.ps1`.
 
-## 2. Monorepo Structure
+Optional development demo data: `npm run seed`. This is disabled when `NODE_ENV=production` and never runs during deployment. It creates `alex@taskflow.dev` with the development password `Password123!`. Keep demo data out of your production database.
 
-```text
-taskflow-v2/
-├── client/                     # Frontend React SPA
-│   ├── public/                 # Static assets & redirects
-│   ├── src/
-│   │   ├── app/                # App root & route providers
-│   │   ├── components/         # UI Design System & Shell layout
-│   │   │   ├── layout/         # AppShell, Sidebar, TopNav, MobileNav
-│   │   │   └── ui/             # Button, Input, Card, Badge, Loading, EmptyState
-│   │   ├── features/           # Feature-specific modules (future phases)
-│   │   ├── hooks/              # Custom React hooks
-│   │   ├── lib/                # Utility helpers & class merger
-│   │   ├── routes/             # Foundation UI pages (Dashboard, Projects, Tasks, Settings, 404)
-│   │   ├── styles/             # Global CSS & Tailwind directives
-│   │   └── tests/              # Vitest + React Testing Library integration tests
-│   ├── index.html
-│   ├── package.json
-│   ├── postcss.config.js
-│   ├── tailwind.config.js
-│   └── vite.config.js
-├── server/                     # Backend Express 5 modular monolith
-│   ├── prisma/
-│   │   └── schema.prisma       # Prisma datasource & client configuration
-│   ├── src/
-│   │   ├── config/             # Environment validation, CORS, and Pino logging
-│   │   ├── database/           # PostgreSQL connection lifecycle & readiness probe
-│   │   ├── middleware/         # Centralized error handler & 404 interceptor
-│   │   ├── modules/
-│   │   │   └── health/         # GET /api/v1/health & GET /api/v1/ready
-│   │   ├── realtime/           # Real-time event gateway (future phases)
-│   │   ├── utils/              # AppError operational error model
-│   │   ├── app.js              # Express application assembly & security chain
-│   │   └── server.js           # HTTP listener & graceful shutdown orchestrator
-│   ├── tests/                  # Vitest server integration test suites
-│   ├── .env.example            # Environment configuration template
-│   └── package.json
-├── docs/                       # Architecture & engineering documentation
-│   ├── architecture.md         # System architecture & layers
-│   ├── development.md          # Local developer workflows & scripts
-│   └── database-plan.md        # PostgreSQL & Prisma multi-tenant data model plan
-├── .editorconfig               # Consistent cross-editor formatting rules
-├── .gitignore                  # Git exclusions & secret isolation
-├── .prettierrc                 # Deterministic code formatting configuration
-├── eslint.config.js            # Flat ESLint configuration (browser + node)
-├── package.json                # Root workspaces & task scripts
-└── README.md
+## Deploy
+
+The supported release configuration uses **Vercel for the frontend** and **a separate Node backend with PostgreSQL**. A Render Blueprint is included. See [the deployment guide](docs/DEPLOYMENT.md) for the exact sequence, environment variables, backups, and rollback instructions.
+
+The browser calls `/api` on the frontend origin. Vercel proxies those requests to the backend, keeping authentication cookies first-party. You must configure the actual backend URL before a Vercel build:
+
+```sh
+npm run deploy:configure -- https://your-actual-backend.onrender.com
 ```
 
----
+No production services are created by these scripts. The Render template targets the existing free backend and accepts Neon connection strings through secret environment variables. Production migrations run separately and require owner authorization plus a verified backup.
 
-## 3. Quick Start (Windows PowerShell)
+## Build and validate
 
-### Prerequisites
-
-- **Node.js**: `v22.x` (LTS recommended)
-- **npm**: `v10.x` or `v11.x`
-- **PostgreSQL**: Installed and running on port `5432`
-
-### 1. Install Monorepo Dependencies
-
-```powershell
-npm install
-```
-
-### 2. Configure Backend Environment
-
-```powershell
-Copy-Item server/.env.example server/.env
-```
-
-_(Optionally adjust `PORT` or `DATABASE_URL` in `server/.env` if your local PostgreSQL instance uses custom credentials)._
-
-### 3. Run Quality Verification
-
-```powershell
-# Format check
-npm run format:check
-
-# ESLint validation
-npm run lint
-
-# Run all automated tests (client + server)
-npm test
-
-# Build client bundle
+```sh
 npm run build
+npm test
+npm audit --omit=dev
+npm run smoke -- https://your-vercel-site.vercel.app
 ```
 
-### 4. Start Development Servers
+`npm run build` generates the Prisma client and optimized frontend. `npm start` starts Express and also serves `client/dist` if present. Production startup fails when the database is unreachable or required configuration is unsafe.
+
+API tests use a **separate disposable database whose name ends in `_test`**. They delete its data. They never inherit your application's `DATABASE_URL`.
+
+```sh
+# Create taskflow_test first, then set this in your shell:
+export TEST_DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:5432/taskflow_test?schema=public'
+npm run test:prepare
+npm test
+```
+
+PowerShell:
 
 ```powershell
-npm run dev
+$env:TEST_DATABASE_URL = 'postgresql://postgres:postgres@127.0.0.1:5432/taskflow_test?schema=public'
+npm.cmd run test:prepare
+npm.cmd test
 ```
 
-- **Frontend**: `http://localhost:5173`
-- **Backend API**: `http://localhost:5000/api/v1/health`
+The GitHub Actions workflow creates an isolated PostgreSQL service, applies all migrations, runs both test suites, builds the app, and checks dependencies.
 
----
+## Project structure
 
-## 4. Phase 1 Verification Summary
+- `client/src/pages`: application screens and public authentication pages.
+- `client/src/components`: shared UI, task drawer, forms, and error handling.
+- `client/src/api/client.js`: bounded requests and serialized session refresh.
+- `server/src/routes`, `controllers`, `services`, `repositories`: API layers.
+- `server/prisma`: database schema, tracked migrations, and development seed.
+- `server/tests`: integration, validation, repository, and security regressions.
+- `vercel.json`, `client/vercel.json`: root or client-directory Vercel configuration.
+- `render.yaml`: Render backend configuration; Neon hosts PostgreSQL separately.
 
-- **Frontend Suite**: 5/5 integration tests passing (shell, routing, 404 page, mobile drawer, design system).
-- **Backend Suite**: 10/10 integration tests passing (health check, 404 handling, error sanitization, env validation, readiness failure/success).
-- **Code Quality**: 0 ESLint errors, 0 ESLint warnings, 100% Prettier compliant.
-- **Production Build**: Clean Vite build generating optimized assets in `client/dist`.
+## Security and operational behavior
+
+- Exact frontend origin allowlists, JSON-only browser writes, bounded request bodies, and security headers.
+- Short-lived access tokens in memory and HttpOnly cookies; rotating refresh cookies remain HttpOnly.
+- Access tokens are tied to database sessions. Logout, password changes, and refresh-token reuse revoke the affected sessions.
+- Workspace authorization covers REST data, user directories, and authenticated socket room membership.
+- Readiness: `/api/health` returns 503 when PostgreSQL is unavailable. Liveness: `/api/health/live`.
+- Structured production logs redact authentication headers and cookies; responses include request IDs.
+- Demo credentials are absent from the login UI and demo seeding is prohibited in production.
+- Rate limiting and socket delivery currently support one API instance. See the deployment guide before scaling.
+
+Email verification, email-based password recovery, file uploads, billing, and third-party identity providers are not implemented. The login page only advertises supported authentication. Browser screens refresh through REST; the backend socket API is authenticated, but the frontend does not subscribe to it.

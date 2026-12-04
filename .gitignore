@@ -1,0 +1,53 @@
+# Node dependencies
+node_modules/
+client/node_modules/
+server/node_modules/
+.pnp
+.pnp.js
+
+# Build output
+dist/
+build/
+client/dist/
+
+# Environment files
+.env
+.env.*
+!.env.example
+!server/.env.example
+!client/.env.example
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+*.log
+
+# Editor directories and files
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Coverage directory used by testing tools
+coverage/
+.nyc_output/
+.tmp/
+.vercel/
+playwright-report/
+test-results/
+
+# Private database backups and provider-local configuration
+.backups/
+*.dump
+*.backup
+.neon
+

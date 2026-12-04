@@ -1,0 +1,53 @@
+{
+  "name": "taskflow-server",
+  "version": "2.0.0",
+  "description": "TaskFlow - Modern Project Management API (Express 5, PostgreSQL & Prisma)",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "prisma:generate": "node scripts/prisma-command.mjs generate",
+    "build": "node scripts/prisma-command.mjs generate",
+    "seed": "node prisma/seed.js",
+    "db:migrate": "node scripts/prisma-command.mjs deploy",
+    "db:status": "node scripts/prisma-command.mjs status",
+    "db:backup": "node scripts/backup-database.mjs",
+    "test:prepare": "node scripts/prepare-test-db.mjs",
+    "test": "node --experimental-vm-modules ../node_modules/jest/bin/jest.js --runInBand --detectOpenHandles"
+  },
+  "prisma": {
+    "seed": "node prisma/seed.js"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.14.0",
+    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.6",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^5.0.0",
+    "helmet": "^7.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "pino": "^9.1.0",
+    "pino-http": "^10.1.0",
+    "prisma": "^5.14.0",
+    "socket.io": "^4.7.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "pino-pretty": "^11.1.0",
+    "supertest": "^6.3.4"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "setupFiles": [
+      "<rootDir>/tests/setup.js"
+    ],
+    "setupFilesAfterEnv": ["<rootDir>/tests/teardown.js"],
+    "testMatch": [
+      "**/tests/**/*.test.js"
+    ],
+    "testTimeout": 30000
+  }
+}
