@@ -1,0 +1,356 @@
+datasource db {
+  provider = "postgresql"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  REVOKED
+  EXPIRED
+}
+
+enum ProjectStatus {
+  ACTIVE
+  ARCHIVED
+  COMPLETED
+}
+
+enum ProjectMemberRole {
+  LEAD
+  CONTRIBUTOR
+  VIEWER
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  IN_REVIEW
+  DONE
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+model User {
+  id                     String                 @id @default(uuid()) @db.Uuid
+  email                  String                 @unique
+  displayName            String                 @map("display_name")
+  avatarUrl              String?                @map("avatar_url")
+  passwordHash           String?                @map("password_hash")
+  isActive               Boolean                @default(true) @map("is_active")
+  deactivatedAt          DateTime?              @map("deactivated_at")
+  createdAt              DateTime               @default(now()) @map("created_at")
+  updatedAt              DateTime               @updatedAt @map("updated_at")
+
+  sessions               Session[]
+  sessionFamilies        SessionFamily[]
+  passwordResetTokens    PasswordResetToken[]
+  workspaceMemberships   WorkspaceMember[]
+  createdWorkspaces      Workspace[]            @relation("WorkspaceCreator")
+  createdProjects        Project[]              @relation("ProjectCreator")
+  projectMemberships     ProjectMember[]
+  reportedTasks          Task[]                 @relation("TaskReporter")
+  assignedTasks          TaskAssignee[]
+  taskComments           TaskComment[]
+  taskActivities         TaskActivity[]
+  notifications          Notification[]
+  attachments            Attachment[]
+  createdInvitations     WorkspaceInvitation[]  @relation("InvitationCreator")
+
+  @@map("users")
+}
+
+model SessionFamily {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessions  Session[]
+
+  @@unique([id, userId])
+  @@index([userId, expiresAt, revokedAt])
+  @@map("session_families")
+}
+
+model Session {
+  id               String        @id @default(uuid()) @db.Uuid
+  userId           String        @map("user_id") @db.Uuid
+  refreshTokenHash String        @unique @map("refresh_token_hash")
+  familyId         String        @map("family_id") @db.Uuid
+  expiresAt        DateTime      @map("expires_at")
+  revokedAt        DateTime?     @map("revoked_at")
+  userAgent        String?       @map("user_agent")
+  ipAddress        String?       @map("ip_address")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  lastUsedAt       DateTime      @default(now()) @map("last_used_at")
+
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  family           SessionFamily @relation(fields: [familyId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@index([userId, expiresAt, revokedAt])
+  @@index([familyId])
+  @@map("sessions")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("password_reset_tokens")
+}
+
+model Workspace {
+  id          String                @id @default(uuid()) @db.Uuid
+  name        String
+  slug        String                @unique
+  creatorId   String                @map("creator_id") @db.Uuid
+  createdAt   DateTime              @default(now()) @map("created_at")
+  updatedAt   DateTime              @updatedAt @map("updated_at")
+
+  creator     User                  @relation("WorkspaceCreator", fields: [creatorId], references: [id], onDelete: Restrict)
+  members     WorkspaceMember[]
+  invitations WorkspaceInvitation[]
+  projects    Project[]
+
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  workspaceId String            @map("workspace_id") @db.Uuid
+  userId      String            @map("user_id") @db.Uuid
+  role        WorkspaceRole     @default(MEMBER)
+  joinedAt    DateTime          @default(now()) @map("joined_at")
+
+  workspace   Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectMembers ProjectMember[]
+  taskAssignees  TaskAssignee[]
+
+  @@id([workspaceId, userId])
+  @@index([userId])
+  @@index([workspaceId, role])
+  @@map("workspace_members")
+}
+
+model WorkspaceInvitation {
+  id          String           @id @default(uuid()) @db.Uuid
+  workspaceId String           @map("workspace_id") @db.Uuid
+  email       String
+  role        WorkspaceRole    @default(MEMBER)
+  tokenHash   String           @unique @map("token_hash")
+  status      InvitationStatus @default(PENDING)
+  inviterId   String           @map("inviter_id") @db.Uuid
+  expiresAt   DateTime         @map("expires_at")
+  acceptedAt  DateTime?        @map("accepted_at")
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  workspace   Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  inviter     User             @relation("InvitationCreator", fields: [inviterId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId, email])
+  @@index([email, status])
+  @@map("workspace_invitations")
+}
+
+model Project {
+  id           String          @id @default(uuid()) @db.Uuid
+  workspaceId  String          @map("workspace_id") @db.Uuid
+  name         String
+  key          String
+  description  String?
+  status       ProjectStatus   @default(ACTIVE)
+  taskSequence Int             @default(0) @map("task_sequence")
+  creatorId    String          @map("creator_id") @db.Uuid
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+
+  workspace    Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  creator      User            @relation("ProjectCreator", fields: [creatorId], references: [id], onDelete: Restrict)
+  members      ProjectMember[]
+  tasks        Task[]
+
+  @@unique([workspaceId, key])
+  @@unique([workspaceId, id])
+  @@index([workspaceId, status])
+  @@map("projects")
+}
+
+model ProjectMember {
+  id              String            @id @default(uuid()) @db.Uuid
+  workspaceId     String            @map("workspace_id") @db.Uuid
+  projectId       String            @map("project_id") @db.Uuid
+  userId          String            @map("user_id") @db.Uuid
+  role            ProjectMemberRole @default(CONTRIBUTOR)
+  createdAt       DateTime          @default(now()) @map("created_at")
+
+  project         Project           @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+  workspaceMember WorkspaceMember   @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade)
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([userId])
+  @@index([workspaceId, userId])
+  @@map("project_members")
+}
+
+model Task {
+  id          String         @id @default(uuid()) @db.Uuid
+  workspaceId String         @map("workspace_id") @db.Uuid
+  projectId   String         @map("project_id") @db.Uuid
+  taskNumber  Int            @map("task_number")
+  key         String
+  title       String
+  description String?
+  status      TaskStatus     @default(TODO)
+  priority    TaskPriority   @default(MEDIUM)
+  reporterId  String         @map("reporter_id") @db.Uuid
+  dueDate     DateTime?      @map("due_date")
+  position    Float          @default(0)
+  createdAt   DateTime       @default(now()) @map("created_at")
+  updatedAt   DateTime       @updatedAt @map("updated_at")
+
+  project     Project        @relation(fields: [workspaceId, projectId], references: [workspaceId, id], onDelete: Cascade)
+  reporter    User           @relation("TaskReporter", fields: [reporterId], references: [id], onDelete: Restrict)
+  assignees   TaskAssignee[]
+  subtasks    Subtask[]
+  comments    TaskComment[]
+  activities  TaskActivity[]
+  attachments Attachment[]
+
+  @@unique([workspaceId, id])
+  @@unique([projectId, taskNumber])
+  @@unique([projectId, key])
+  @@index([projectId, status])
+  @@index([workspaceId, status])
+  @@index([projectId, priority])
+  @@index([dueDate])
+  @@map("tasks")
+}
+
+model TaskAssignee {
+  workspaceId     String          @map("workspace_id") @db.Uuid
+  taskId          String          @map("task_id") @db.Uuid
+  userId          String          @map("user_id") @db.Uuid
+  assignedAt      DateTime        @default(now()) @map("assigned_at")
+
+  task            Task            @relation(fields: [workspaceId, taskId], references: [workspaceId, id], onDelete: Cascade)
+  workspaceMember WorkspaceMember @relation(fields: [workspaceId, userId], references: [workspaceId, userId], onDelete: Cascade)
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, userId])
+  @@index([userId])
+  @@index([workspaceId, userId])
+  @@map("task_assignees")
+}
+
+model Subtask {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  taskId      String   @map("task_id") @db.Uuid
+  title       String
+  isCompleted Boolean  @default(false) @map("is_completed")
+  position    Float    @default(0)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  task        Task     @relation(fields: [workspaceId, taskId], references: [workspaceId, id], onDelete: Cascade)
+
+  @@unique([workspaceId, id])
+  @@index([taskId, position])
+  @@map("subtasks")
+}
+
+model TaskComment {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  taskId      String   @map("task_id") @db.Uuid
+  authorId    String   @map("author_id") @db.Uuid
+  content     String
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  task        Task     @relation(fields: [workspaceId, taskId], references: [workspaceId, id], onDelete: Cascade)
+  author      User     @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([taskId, createdAt])
+  @@map("task_comments")
+}
+
+model TaskActivity {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  taskId      String   @map("task_id") @db.Uuid
+  actorId     String?  @map("actor_id") @db.Uuid
+  eventType   String   @map("event_type")
+  metadata    Json     @default("{}")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  task        Task     @relation(fields: [workspaceId, taskId], references: [workspaceId, id], onDelete: Cascade)
+  actor       User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([taskId, createdAt])
+  @@map("task_activities")
+}
+
+model Notification {
+  id          String    @id @default(uuid()) @db.Uuid
+  recipientId String    @map("recipient_id") @db.Uuid
+  workspaceId String?   @map("workspace_id") @db.Uuid
+  type        String
+  title       String
+  payload     Json      @default("{}")
+  readAt      DateTime? @map("read_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  recipient   User      @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, readAt])
+  @@index([recipientId, createdAt])
+  @@map("notifications")
+}
+
+model Attachment {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  taskId      String   @map("task_id") @db.Uuid
+  uploaderId  String   @map("uploader_id") @db.Uuid
+  storageKey  String   @unique @map("storage_key")
+  fileName    String   @map("file_name")
+  fileSize    Int      @map("file_size")
+  mimeType    String   @map("mime_type")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  task        Task     @relation(fields: [workspaceId, taskId], references: [workspaceId, id], onDelete: Cascade)
+  uploader    User     @relation(fields: [uploaderId], references: [id], onDelete: Restrict)
+
+  @@index([taskId])
+  @@map("attachments")
+}
