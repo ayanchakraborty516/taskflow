@@ -59,7 +59,7 @@ describe('taskApi: Task API Client Service', () => {
       );
     });
 
-    it('3. listTasks and getTasks send GET with query parameters for status, priority, and pagination', async () => {
+    it('3. listTasks combines search, filters and pagination, omitting blank searches', async () => {
       const mockList = [{ id: 't-1', title: 'Task 1' }];
       const mockPagination = { page: 1, limit: 50, total: 1, totalPages: 1 };
 
@@ -71,19 +71,27 @@ describe('taskApi: Task API Client Service', () => {
       const result = await taskApi.listTasks(wsId, pId, {
         status: 'IN_PROGRESS',
         priority: 'URGENT',
+        search: '  A&B #3  ',
         page: 2,
         limit: 25,
       });
 
       expect(getSpy).toHaveBeenCalledWith(
-        `/workspaces/${wsId}/projects/${pId}/tasks?page=2&limit=25&status=IN_PROGRESS&priority=URGENT`,
+        `/workspaces/${wsId}/projects/${pId}/tasks?page=2&limit=25&status=IN_PROGRESS&priority=URGENT&search=A%26B+%233`,
         {}
       );
       expect(result.tasks).toEqual(mockList);
       expect(result.pagination).toEqual(mockPagination);
 
       // Verify alias getTasks
-      const aliasResult = await taskApi.getTasks(wsId, pId, { status: 'IN_PROGRESS' });
+      const aliasResult = await taskApi.getTasks(wsId, pId, {
+        status: 'IN_PROGRESS',
+        search: '  ',
+      });
+      expect(getSpy).toHaveBeenLastCalledWith(
+        `/workspaces/${wsId}/projects/${pId}/tasks?status=IN_PROGRESS`,
+        {}
+      );
       expect(aliasResult.tasks).toEqual(mockList);
     });
 

@@ -25,20 +25,16 @@ export const ResetPasswordForm = () => {
   const [token, setToken] = useState(() => {
     try {
       const hash = typeof window !== 'undefined' ? window.location.hash || '' : '';
-      if (hash.startsWith('#token=')) {
-        return hash.substring(7);
-      }
-      if (hash.includes('token=')) {
-        const params = new URLSearchParams(hash.replace(/^#/, ''));
+      if (!hash) return null;
+      const raw = hash.replace(/^#/, '');
+      if (raw.includes('token=')) {
+        const params = new URLSearchParams(raw);
         return params.get('token');
       }
-      if (hash.length > 1) {
-        return hash.substring(1);
-      }
+      return raw || null;
     } catch {
       return null;
     }
-    return null;
   });
   const [tokenError, setTokenError] = useState(null);
 

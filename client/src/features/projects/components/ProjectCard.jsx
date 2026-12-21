@@ -31,7 +31,7 @@ export const ProjectCard = ({ project }) => {
   return (
     <div
       data-testid={`project-card-${project.id}`}
-      className="group relative flex flex-col justify-between p-5 rounded-xl border border-border-subtle bg-surface hover:border-border transition-all duration-200 hover:shadow-lg hover:shadow-black/20"
+      className="group relative flex flex-col justify-between p-5 rounded-xl border border-border-subtle bg-surface hover:border-text-muted/40 transition-all duration-200 hover:shadow-lg hover:shadow-black/20"
     >
       <div>
         {/* Header: Key & Status */}
@@ -61,13 +61,13 @@ export const ProjectCard = ({ project }) => {
       {/* Footer: Metadata & Navigate link */}
       <div className="mt-5 pt-3 border-t border-border-subtle flex items-center justify-between text-xs text-text-muted">
         <div className="flex items-center gap-3">
-          {project.membersCount !== undefined && (
+          {project.memberCount !== undefined && (
             <div
               className="flex items-center gap-1.5"
-              title={`${project.membersCount} members`}
+              title={`${project.memberCount} members`}
             >
               <Users className="w-3.5 h-3.5 text-text-muted" aria-hidden="true" />
-              <span>{project.membersCount}</span>
+              <span>{project.memberCount}</span>
             </div>
           )}
           {formattedDate && (

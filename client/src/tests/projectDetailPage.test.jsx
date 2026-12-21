@@ -100,7 +100,7 @@ describe('ProjectDetailPage: Overview, Tabs, Metadata & Status Lifecycle', () =>
     expect(screen.getByRole('button', { name: /back to projects/i })).toBeInTheDocument();
   });
 
-  it('3. Tasks tab displays Phase 5.4B integration roadmap placeholder', async () => {
+  it('3. Tasks tab offers task creation for an empty project', async () => {
     vi.spyOn(projectApi, 'getProject').mockResolvedValueOnce(mockProject);
     vi.spyOn(projectApi, 'getProjectMembers').mockResolvedValueOnce({
       members: mockMembers,
@@ -134,6 +134,84 @@ describe('ProjectDetailPage: Overview, Tabs, Metadata & Status Lifecycle', () =>
     expect(
       screen.getAllByRole('button', { name: /new task|create first task/i }).length
     ).toBeGreaterThan(0);
+  });
+
+  it('searches across project pages and keeps the search when switching views', async () => {
+    vi.spyOn(projectApi, 'getProject').mockResolvedValue(mockProject);
+    vi.spyOn(projectApi, 'getProjectMembers').mockResolvedValue({ members: mockMembers });
+    const list = vi
+      .spyOn(taskApi, 'listTasks')
+      .mockImplementation(async (_, __, query) => {
+        const last = query.page === 2 || query.search === 'Backlog';
+        const total = query.search ? 1 : 101;
+        return {
+          tasks: [
+            {
+              id: last ? 'task-101' : 'task-1',
+              key: last ? 'APL-101' : 'APL-1',
+              title: last ? 'Backlog review' : 'Draft scope',
+              priority: 'HIGH',
+              status: 'TODO',
+            },
+          ],
+          pagination: {
+            page: query.page,
+            limit: 100,
+            total,
+            totalPages: Math.ceil(total / 100),
+          },
+        };
+      });
+
+    render(
+      <MemoryRouter initialEntries={['/projects/proj-123?tab=TASKS']}>
+        <AuthContext.Provider value={{ user: { id: 'user-1' } }}>
+          <WorkspaceContext.Provider
+            value={{ activeWorkspaceId: 'ws-1', currentUserRole: 'OWNER' }}
+          >
+            <Routes>
+              <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
+            </Routes>
+          </WorkspaceContext.Provider>
+        </AuthContext.Provider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Draft scope')).toBeInTheDocument();
+    const next = screen.getByRole('button', { name: 'Next' });
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
+    fireEvent.click(next);
+    expect(await screen.findByText('Backlog review')).toBeInTheDocument();
+    expect(next).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText('Filter by priority'), {
+      target: { value: 'HIGH' },
+    });
+    expect(await screen.findByText('Draft scope')).toBeInTheDocument();
+    const input = screen.getByRole('searchbox', { name: 'Search project tasks' });
+    fireEvent.change(input, { target: { value: 'Back' } });
+    fireEvent.change(input, { target: { value: '  Backlog ' } });
+    expect(await screen.findByText('Backlog review')).toBeInTheDocument();
+    expect(list).toHaveBeenLastCalledWith(
+      'ws-1',
+      'proj-123',
+      expect.objectContaining({ page: 1, search: 'Backlog', priority: 'HIGH' }),
+      expect.anything()
+    );
+    expect(
+      screen.queryByRole('navigation', { name: 'Task pages' })
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('List Table View'));
+    expect(screen.getByRole('row', { name: /Backlog review/ })).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: '' } });
+    expect(await screen.findByText('Draft scope')).toBeInTheDocument();
+    expect(list.mock.calls.map(([, , q]) => [q.page, q.search])).toEqual([
+      [1, undefined],
+      [2, undefined],
+      [1, undefined],
+      [1, 'Backlog'],
+      [1, undefined],
+    ]);
   });
 
   it('4. opens EditProjectDialog and submits updated metadata', async () => {

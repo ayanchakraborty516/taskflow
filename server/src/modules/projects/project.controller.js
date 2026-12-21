@@ -1,4 +1,7 @@
 import projectService from './project.service.js';
+import notificationService from '../notifications/notification.service.js';
+import { emitWorkspaceEvent, emitProjectEvent } from '../../realtime/socket.js';
+import { getPrismaClient } from '../../database/prisma.js';
 
 /**
  * TaskFlow 2.0 — Project Controller
@@ -85,6 +88,9 @@ export const updateProject = async (req, res, next) => {
       updateData: req.body,
     });
 
+    emitProjectEvent(projectId, 'project:updated', { project: updated });
+    emitWorkspaceEvent(workspaceId, 'project:updated', { project: updated });
+
     res.status(200).json({
       success: true,
       data: updated,
@@ -130,6 +136,32 @@ export const addProjectMember = async (req, res, next) => {
       targetUserId,
       role,
     });
+
+    emitProjectEvent(projectId, 'project:member_updated', {
+      projectId,
+      action: 'added',
+      member,
+    });
+
+    const prisma = getPrismaClient();
+    try {
+      const p = await prisma.project.findFirst({
+        where: { workspaceId, id: projectId },
+        select: { name: true, key: true },
+      });
+      if (p) {
+        await notificationService.createNotificationSafe({
+          recipientId: targetUserId,
+          actorId,
+          workspaceId,
+          type: 'PROJECT_MEMBER_ADDED',
+          title: `You were added to project ${p.name} (${p.key}) as ${member.role}`,
+          payload: { workspaceId, projectId, projectKey: p.key, role: member.role },
+        });
+      }
+    } catch {
+      // Best-effort post-commit notification must not fail membership creation
+    }
 
     res.status(201).json({
       success: true,
@@ -216,6 +248,9 @@ export const updateProjectStatus = async (req, res, next) => {
       actorId,
       newStatus: status,
     });
+
+    emitProjectEvent(projectId, 'project:updated', { project: updated });
+    emitWorkspaceEvent(workspaceId, 'project:updated', { project: updated });
 
     res.status(200).json({
       success: true,

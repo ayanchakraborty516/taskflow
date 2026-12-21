@@ -80,6 +80,7 @@ export const taskApi = {
     if (query.status && query.status !== 'ALL') params.append('status', query.status);
     if (query.priority && query.priority !== 'ALL')
       params.append('priority', query.priority);
+    if (query.search?.trim()) params.append('search', query.search.trim());
     if (query.sortBy) params.append('sortBy', query.sortBy);
     if (query.sortOrder) params.append('sortOrder', query.sortOrder);
 
@@ -387,6 +388,59 @@ export const taskApi = {
 
     return apiClient.delete(
       `/workspaces/${workspaceId}/projects/${projectId}/tasks/${taskId}/comments/${commentId}`,
+      options
+    );
+  },
+
+  async deleteTask(workspaceId, projectId, taskId, options = {}) {
+    if (!workspaceId) throw new Error('Workspace ID is required.');
+    if (!projectId) throw new Error('Project ID is required.');
+    if (!taskId) throw new Error('Task ID is required.');
+
+    return apiClient.delete(
+      `/workspaces/${workspaceId}/projects/${projectId}/tasks/${taskId}`,
+      options
+    );
+  },
+
+  // ============================================================================
+  // Attachments
+  // ============================================================================
+
+  async listAttachments(workspaceId, projectId, taskId, options = {}) {
+    if (!workspaceId || !projectId || !taskId) {
+      throw new Error('Workspace, Project, and Task IDs are required.');
+    }
+    const res = await apiClient.get(
+      `/workspaces/${workspaceId}/projects/${projectId}/tasks/${taskId}/attachments`,
+      options
+    );
+    return Array.isArray(res) ? res : res?.attachments || [];
+  },
+
+  async uploadAttachment(workspaceId, projectId, taskId, file, options = {}) {
+    if (!workspaceId || !projectId || !taskId || !file) {
+      throw new Error('Workspace, Project, Task IDs, and file are required.');
+    }
+    const formData = new FormData();
+    formData.append('file', file);
+    return apiClient.upload(
+      `/workspaces/${workspaceId}/projects/${projectId}/tasks/${taskId}/attachments`,
+      formData,
+      options
+    );
+  },
+
+  async downloadAttachment(workspaceId, projectId, taskId, attachmentId, options = {}) {
+    return apiClient.downloadBlob(
+      `/workspaces/${workspaceId}/projects/${projectId}/tasks/${taskId}/attachments/${attachmentId}/download`,
+      options
+    );
+  },
+
+  async deleteAttachment(workspaceId, projectId, taskId, attachmentId, options = {}) {
+    return apiClient.delete(
+      `/workspaces/${workspaceId}/projects/${projectId}/tasks/${taskId}/attachments/${attachmentId}`,
       options
     );
   },

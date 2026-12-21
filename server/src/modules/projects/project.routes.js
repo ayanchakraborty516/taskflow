@@ -35,6 +35,7 @@ import {
 import { requireWorkspaceMember } from '../workspaces/workspace.middleware.js';
 import taskRouter from '../tasks/task.routes.js';
 import AppError from '../../utils/AppError.js';
+import env from '../../config/env.js';
 
 export const projectRouter = Router({ mergeParams: true });
 
@@ -58,7 +59,7 @@ export const projectCreationLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
@@ -81,7 +82,7 @@ export const projectMutationLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
@@ -104,7 +105,7 @@ export const projectMemberMutationLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
@@ -127,7 +128,7 @@ export const projectStatusLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 // ==============================================================================

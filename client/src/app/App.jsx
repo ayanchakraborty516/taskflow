@@ -1,59 +1,85 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import AuthProvider from './providers/AuthProvider.jsx';
 import WorkspaceProvider from '../features/workspaces/context/WorkspaceProvider.jsx';
 import ProtectedRoute from '../routes/guards/ProtectedRoute.jsx';
 import GuestRoute from '../routes/guards/GuestRoute.jsx';
 import AppShell from '../components/layout/AppShell.jsx';
-import DashboardPage from '../routes/DashboardPage.jsx';
-import ProjectsPage from '../routes/ProjectsPage.jsx';
-import ProjectDetailPage from '../features/projects/pages/ProjectDetailPage.jsx';
-import MyTasksPage from '../routes/MyTasksPage.jsx';
-import SettingsPage from '../routes/SettingsPage.jsx';
-import NotFoundPage from '../routes/NotFoundPage.jsx';
+import ErrorBoundary from '../components/ui/ErrorBoundary.jsx';
+import Loading from '../components/ui/Loading.jsx';
 
-import LoginPage from '../features/auth/pages/LoginPage.jsx';
-import RegisterPage from '../features/auth/pages/RegisterPage.jsx';
-import ForgotPasswordPage from '../features/auth/pages/ForgotPasswordPage.jsx';
-import ResetPasswordPage from '../features/auth/pages/ResetPasswordPage.jsx';
-import InvitationAcceptPage from '../features/workspaces/pages/InvitationAcceptPage.jsx';
+const DashboardPage = lazy(() => import('../routes/DashboardPage.jsx'));
+const ProjectsPage = lazy(() => import('../features/projects/pages/ProjectsPage.jsx'));
+const ProjectDetailPage = lazy(
+  () => import('../features/projects/pages/ProjectDetailPage.jsx')
+);
+const MyTasksPage = lazy(() => import('../routes/MyTasksPage.jsx'));
+const SettingsPage = lazy(() => import('../routes/SettingsPage.jsx'));
+const NotFoundPage = lazy(() => import('../routes/NotFoundPage.jsx'));
+const LoginPage = lazy(() => import('../features/auth/pages/LoginPage.jsx'));
+const RegisterPage = lazy(() => import('../features/auth/pages/RegisterPage.jsx'));
+const ForgotPasswordPage = lazy(
+  () => import('../features/auth/pages/ForgotPasswordPage.jsx')
+);
+const ResetPasswordPage = lazy(
+  () => import('../features/auth/pages/ResetPasswordPage.jsx')
+);
+const InvitationAcceptPage = lazy(
+  () => import('../features/workspaces/pages/InvitationAcceptPage.jsx')
+);
+
+const RouteFallback = () => (
+  <div
+    role="status"
+    className="flex min-h-[240px] w-full items-center justify-center p-8 text-text-muted gap-2"
+  >
+    <Loading aria-hidden="true" />
+    <span className="text-xs">Loading...</span>
+  </div>
+);
 
 export const App = () => {
   return (
-    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-      <AuthProvider>
-        <WorkspaceProvider>
-          <Routes>
-            {/* Public guest-only authentication routes */}
-            <Route element={<GuestRoute />}>
-              <Route path="login" element={<LoginPage />} />
-              <Route path="register" element={<RegisterPage />} />
-              <Route path="forgot-password" element={<ForgotPasswordPage />} />
-            </Route>
+    <ErrorBoundary>
+      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <AuthProvider>
+          <WorkspaceProvider>
+            <Suspense fallback={<RouteFallback />}>
+              <Routes>
+                {/* Public guest-only authentication routes */}
+                <Route element={<GuestRoute />}>
+                  <Route path="login" element={<LoginPage />} />
+                  <Route path="register" element={<RegisterPage />} />
+                  <Route path="forgot-password" element={<ForgotPasswordPage />} />
+                </Route>
 
-            {/* Password reset route (must be accessible even when already authenticated) */}
-            <Route element={<GuestRoute allowAuthenticated={true} />}>
-              <Route path="reset-password" element={<ResetPasswordPage />} />
-            </Route>
+                {/* Password reset route (accessible even when already authenticated) */}
+                <Route element={<GuestRoute allowAuthenticated={true} />}>
+                  <Route path="reset-password" element={<ResetPasswordPage />} />
+                </Route>
 
-            {/* Workspace invitation response route (accessible both authenticated & guest) */}
-            <Route path="invitations" element={<InvitationAcceptPage />} />
+                {/* Workspace invitation response route (accessible both authenticated & guest) */}
+                <Route path="invitations" element={<InvitationAcceptPage />} />
 
-            {/* Protected dashboard and workspace routes */}
-            <Route element={<ProtectedRoute />}>
-              <Route path="/" element={<AppShell />}>
-                <Route index element={<DashboardPage />} />
-                <Route path="projects" element={<ProjectsPage />} />
-                <Route path="projects/:projectId" element={<ProjectDetailPage />} />
-                <Route path="my-tasks" element={<MyTasksPage />} />
-                <Route path="settings" element={<SettingsPage />} />
+                {/* Protected dashboard and workspace routes */}
+                <Route element={<ProtectedRoute />}>
+                  <Route path="/" element={<AppShell />}>
+                    <Route index element={<DashboardPage />} />
+                    <Route path="projects" element={<ProjectsPage />} />
+                    <Route path="projects/:projectId" element={<ProjectDetailPage />} />
+                    <Route path="my-tasks" element={<MyTasksPage />} />
+                    <Route path="settings" element={<SettingsPage />} />
+                  </Route>
+                </Route>
+
+                {/* Public 404 fallback */}
                 <Route path="*" element={<NotFoundPage />} />
-              </Route>
-            </Route>
-          </Routes>
-        </WorkspaceProvider>
-      </AuthProvider>
-    </BrowserRouter>
+              </Routes>
+            </Suspense>
+          </WorkspaceProvider>
+        </AuthProvider>
+      </BrowserRouter>
+    </ErrorBoundary>
   );
 };
 

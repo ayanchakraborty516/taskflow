@@ -1,33 +1,41 @@
-import React, { useEffect, useContext } from 'react';
-import { AuthContext } from '../../../app/providers/AuthProvider.jsx';
+import React, { useEffect, useState } from 'react';
+import { useAuth } from '../../auth/hooks/useAuth.js';
 import { pendingInvitationStore } from '../security/pendingInvitationStore.js';
 import InvitationResponseCard from '../components/InvitationResponseCard.jsx';
+import Loading from '../../../components/ui/Loading.jsx';
 import { Layers } from 'lucide-react';
 import Badge from '../../../components/ui/Badge.jsx';
 
-export const InvitationAcceptPage = () => {
-  const auth = useContext(AuthContext);
-  const isAuthenticated = Boolean(auth?.isAuthenticated);
-  const user = auth?.user;
+const extractInitialToken = () => {
+  try {
+    const hash = window.location.hash;
+    if (hash && hash.includes('token=')) {
+      const params = new URLSearchParams(hash.replace(/^#/, ''));
+      const candidate = params.get('token');
+      if (candidate && pendingInvitationStore.isValidTokenFormat(candidate)) {
+        pendingInvitationStore.setToken(candidate);
+        return candidate;
+      }
+    }
+  } catch {
+    // Ignore malformed hash
+  }
+  return pendingInvitationStore.getToken();
+};
 
-  // Extract token from URL fragment on mount and scrub immediately
+export const InvitationAcceptPage = () => {
+  const { isAuthenticated, isInitializing, user } = useAuth();
+  // Synchronously capture token before child renders to prevent mount-order race
+  const [inviteToken] = useState(extractInitialToken);
+
+  // Scrub URL fragment immediately after mount
   useEffect(() => {
     try {
-      const hash = window.location.hash;
-      if (hash && hash.includes('token=')) {
-        const rawHash = hash.replace(/^#/, '');
-        const params = new URLSearchParams(rawHash);
-        const token = params.get('token');
-
-        if (token && pendingInvitationStore.isValidTokenFormat(token)) {
-          pendingInvitationStore.setToken(token);
-        }
-
-        // Scrub fragment from URL immediately to prevent token exposure in history/copy-paste
+      if (window.location.hash && window.location.hash.includes('token=')) {
         window.history.replaceState(null, '', window.location.pathname);
       }
     } catch {
-      // Ignore URL parsing errors
+      // Ignore URL scrubbing errors
     }
   }, []);
 
@@ -39,9 +47,7 @@ export const InvitationAcceptPage = () => {
           <Layers className="w-5 h-5" aria-hidden="true" />
         </div>
         <div className="flex items-center gap-2">
-          <span className="font-bold text-lg tracking-tight text-text-primary">
-            TaskFlow
-          </span>
+          <h1 className="font-bold text-lg tracking-tight text-text-primary">TaskFlow</h1>
           <Badge variant="default" className="text-[10px] px-1.5 py-0 font-semibold">
             2.0
           </Badge>
@@ -49,7 +55,21 @@ export const InvitationAcceptPage = () => {
       </div>
 
       {/* Main Card */}
-      <InvitationResponseCard isAuthenticated={isAuthenticated} user={user} />
+      {isInitializing ? (
+        <div
+          role="status"
+          className="flex flex-col items-center gap-2 text-text-muted p-6"
+        >
+          <Loading aria-hidden="true" />
+          <span className="text-xs">Checking your session...</span>
+        </div>
+      ) : (
+        <InvitationResponseCard
+          isAuthenticated={isAuthenticated}
+          user={user}
+          initialToken={inviteToken}
+        />
+      )}
     </div>
   );
 };

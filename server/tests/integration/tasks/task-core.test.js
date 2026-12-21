@@ -151,7 +151,7 @@ describe('Integration: Secure Task Core Backend (Phase 5.3A)', () => {
       expect(res.body.data.reporterId).toBe(ownerUser.id);
       expect(res.body.data.reporter.email).toBe(ownerUser.email);
       expect(res.body.data.dueDate).toBe('2026-12-31T23:59:59.000Z');
-      expect(res.body.data.position).toBe(0);
+      expect(res.body.data.position).toBe(1000);
       expect(res.body.data.createdAt).toBeDefined();
       expect(res.body.data.updatedAt).toBeDefined();
     });
@@ -178,6 +178,7 @@ describe('Integration: Secure Task Core Backend (Phase 5.3A)', () => {
       expect(res.body.success).toBe(true);
       expect(res.body.data.taskNumber).toBe(2);
       expect(res.body.data.key).toBe('ENG-2');
+      expect(res.body.data.position).toBe(2000);
       expect(res.body.data.reporterId).toBe(contributorUser.id);
       expect(res.body.data.priority).toBe('MEDIUM');
       expect(res.body.data.dueDate).toBeNull();
@@ -266,6 +267,7 @@ describe('Integration: Secure Task Core Backend (Phase 5.3A)', () => {
           .set('x-taskflow-client', 'web')
           .send({
             title: `Task #${i}`,
+            description: i === 4 ? 'Review 50%_complete' : null,
             priority: i % 2 === 0 ? 'HIGH' : 'LOW',
             dueDate: `2026-12-0${i}T00:00:00.000Z`,
           });
@@ -326,6 +328,30 @@ describe('Integration: Secure Task Core Backend (Phase 5.3A)', () => {
       expect(resDesc.status).toBe(200);
       const keysDesc = resDesc.body.data.tasks.map(t => t.key);
       expect(keysDesc).toEqual(['ENG-5', 'ENG-4', 'ENG-3', 'ENG-2', 'ENG-1']);
+    });
+
+    it('searches the whole project before filtering and paging, with literal wildcard characters', async () => {
+      const search = query =>
+        request(app)
+          .get(`/api/v1/workspaces/${workspace.id}/projects/${project.id}/tasks`)
+          .query({ sortBy: 'position', sortOrder: 'asc', limit: 1, ...query })
+          .set('Authorization', `Bearer ${viewerToken}`)
+          .expect(200);
+
+      const page = await search({ search: 'tAsK #', priority: 'HIGH', page: 2 });
+      expect(page.body.data.tasks.map(t => t.key)).toEqual(['ENG-4']);
+      expect(page.body.data.pagination).toEqual({
+        page: 2,
+        limit: 1,
+        total: 2,
+        totalPages: 2,
+      });
+
+      for (const term of ['eng-4', '%', '_', 'REVIEW']) {
+        const result = await search({ search: term });
+        expect(result.body.data.tasks.map(t => t.key)).toEqual(['ENG-4']);
+        expect(result.body.data.pagination.total).toBe(1);
+      }
     });
   });
 
@@ -414,10 +440,10 @@ describe('Integration: Secure Task Core Backend (Phase 5.3A)', () => {
       const activities = await prisma.taskActivity.findMany({
         where: { taskId: testTask.id },
       });
-      expect(activities).toHaveLength(1);
-      expect(activities[0].eventType).toBe('UPDATED');
-      expect(activities[0].actorId).toBe(ownerUser.id);
-      expect(activities[0].metadata).toEqual({ fields: ['title', 'description'] });
+      expect(activities.map(a => a.eventType).sort()).toEqual(['CREATED', 'UPDATED']);
+      const update = activities.find(a => a.eventType === 'UPDATED');
+      expect(update.actorId).toBe(ownerUser.id);
+      expect(update.metadata).toEqual({ fields: ['title', 'description'] });
     });
 
     it('B. Project LEAD transitions status (TODO -> IN_PROGRESS), recording STATUS_CHANGED activity', async () => {

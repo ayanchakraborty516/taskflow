@@ -4,7 +4,12 @@ import { Mail, Lock, Eye, EyeOff, AlertCircle } from 'lucide-react';
 import Input from '../../../components/ui/Input.jsx';
 import Button from '../../../components/ui/Button.jsx';
 import { useAuth } from '../hooks/useAuth.js';
-import { validateEmail, validatePassword } from '../validation/authValidation.js';
+import {
+  validateEmail,
+  validatePassword,
+  normalizeEmail,
+} from '../validation/authValidation.js';
+import { getSafeRedirectTarget } from '../../../lib/security/safeRedirect.js';
 
 export const LoginForm = () => {
   const { login } = useAuth();
@@ -39,10 +44,9 @@ export const LoginForm = () => {
     setIsSubmitting(true);
 
     try {
-      await login({ email: email.trim(), password });
+      await login({ email: normalizeEmail(email), password });
 
-      // Navigate to safe target destination from router state, or default to root
-      const destination = location.state?.from?.pathname || '/';
+      const destination = getSafeRedirectTarget(location.state?.from);
       navigate(destination, { replace: true });
     } catch (err) {
       // Map server error cleanly to user-friendly message
@@ -79,18 +83,27 @@ export const LoginForm = () => {
     </button>
   );
 
-  const bannerNotice =
-    serverError || location.state?.error || location.state?.warning || null;
+  const errorNotice = serverError || location.state?.error || null;
+  const warningNotice = !errorNotice ? location.state?.warning || null : null;
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
-      {bannerNotice && (
+      {errorNotice && (
         <div
           role="alert"
           className="p-3 rounded-lg bg-red-950/40 border border-red-800/60 text-red-400 text-xs flex items-start gap-2.5"
         >
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-          <span>{bannerNotice}</span>
+          <span>{errorNotice}</span>
+        </div>
+      )}
+      {warningNotice && (
+        <div
+          role="status"
+          className="p-3 rounded-lg bg-amber-950/40 border border-amber-700/60 text-amber-300 text-xs flex items-start gap-2.5"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{warningNotice}</span>
         </div>
       )}
 

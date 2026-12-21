@@ -1,4 +1,5 @@
 import { getPrismaClient } from '../../database/prisma.js';
+import { disconnectUserSockets } from '../../realtime/socket.js';
 
 /**
  * Public User Projection: Safe for API responses, client payloads, and public lookups.
@@ -165,7 +166,9 @@ export class UserRepository {
       return executeDeactivation(tx);
     }
 
-    return this.prisma.$transaction(executeDeactivation);
+    const user = await this.prisma.$transaction(executeDeactivation);
+    disconnectUserSockets(id, 'ACCOUNT_DEACTIVATED');
+    return user;
   }
 
   async createSessionFamily(familyData, tx = this.prisma) {

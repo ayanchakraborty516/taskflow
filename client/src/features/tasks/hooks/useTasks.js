@@ -18,6 +18,8 @@ export const useTasks = (projectId, options = {}) => {
   const [priorityFilter, setPriorityFilter] = useState(options.initialPriority || 'ALL');
   const [sortBy, setSortBy] = useState(options.initialSortBy || 'createdAt');
   const [sortOrder, setSortOrder] = useState(options.initialSortOrder || 'desc');
+  const [searchInput, setSearchInput] = useState('');
+  const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -26,88 +28,122 @@ export const useTasks = (projectId, options = {}) => {
   const operationEpoch = useRef(0);
   const activeAbortController = useRef(null);
   const loadedScopeRef = useRef(null);
+  const [revision, setRevision] = useState(0);
+  const refreshTimer = useRef(null);
 
-  const loadTasks = useCallback(
-    async ({ silent } = {}) => {
-      const scopeKey = `${workspaceId || ''}:${projectId || ''}`;
-      if (!workspaceId || !projectId) {
-        loadedScopeRef.current = null;
-        setTasks([]);
-        setPagination({ page: 1, limit: 100, total: 0, totalPages: 0 });
-        setIsLoading(false);
-        setIsRefreshing(false);
+  // Local mutations and their socket echoes can arrive together. Reload the
+  // current server page once so ordering, filters and totals stay consistent.
+  const refresh = useCallback(() => {
+    if (refreshTimer.current !== null) return;
+    refreshTimer.current = setTimeout(() => {
+      refreshTimer.current = null;
+      setRevision(value => value + 1);
+    }, 50);
+  }, []);
+
+  useEffect(
+    () => () => {
+      clearTimeout(refreshTimer.current);
+      refreshTimer.current = null;
+    },
+    []
+  );
+
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === search) return;
+    const timer = setTimeout(
+      () => {
+        setSearch(trimmed);
+        setPage(1);
+      },
+      trimmed ? 200 : 0
+    );
+    return () => clearTimeout(timer);
+  }, [searchInput, search]);
+
+  const loadTasks = useCallback(async () => {
+    if (!workspaceId || !projectId) {
+      loadedScopeRef.current = null;
+      setTasks([]);
+      setPagination({ page: 1, limit: 100, total: 0, totalPages: 0 });
+      setIsLoading(false);
+      setIsRefreshing(false);
+      return;
+    }
+
+    const currentEpoch = ++operationEpoch.current;
+    if (activeAbortController.current) {
+      activeAbortController.current.abort();
+    }
+    const abortController = new AbortController();
+    activeAbortController.current = abortController;
+
+    const query = {
+      page,
+      limit: options.limit || 100,
+      status: statusFilter !== 'ALL' ? statusFilter : undefined,
+      priority: priorityFilter !== 'ALL' ? priorityFilter : undefined,
+      search: search || undefined,
+      sortBy,
+      sortOrder,
+    };
+    const scopeKey = JSON.stringify([workspaceId, projectId, query]);
+    const isBackgroundRefresh = loadedScopeRef.current === scopeKey;
+    setIsRefreshing(isBackgroundRefresh);
+    setIsLoading(!isBackgroundRefresh);
+    setError(null);
+
+    try {
+      const result = await taskApi.listTasks(workspaceId, projectId, query, {
+        signal: abortController.signal,
+      });
+
+      if (currentEpoch !== operationEpoch.current) return;
+
+      // A deletion or a filter-changing edit can remove the entire last page.
+      const lastPage = Math.max(1, result.pagination?.totalPages ?? page);
+      if (page > lastPage) {
+        setPage(lastPage);
         return;
       }
 
-      const currentEpoch = ++operationEpoch.current;
-      if (activeAbortController.current) {
-        activeAbortController.current.abort();
+      loadedScopeRef.current = scopeKey;
+      setTasks(result.tasks || []);
+      if (result.pagination) {
+        setPagination(result.pagination);
       }
-      const abortController = new AbortController();
-      activeAbortController.current = abortController;
+    } catch (err) {
+      if (currentEpoch !== operationEpoch.current) return;
+      if (err?.isAborted || err?.name === 'AbortError') return;
 
-      const isBackgroundRefresh =
-        typeof silent === 'boolean' ? silent : loadedScopeRef.current === scopeKey;
-
-      if (isBackgroundRefresh) {
-        setIsRefreshing(true);
-      } else {
-        setIsLoading(true);
+      const apiErr = ApiError.fromError(err);
+      setError(apiErr);
+      if (!isBackgroundRefresh) {
+        loadedScopeRef.current = null;
+        setTasks([]);
+        setPagination(null);
       }
-      setError(null);
-
-      try {
-        const result = await taskApi.listTasks(
-          workspaceId,
-          projectId,
-          {
-            page,
-            limit: options.limit || 100,
-            status: statusFilter !== 'ALL' ? statusFilter : undefined,
-            priority: priorityFilter !== 'ALL' ? priorityFilter : undefined,
-            sortBy,
-            sortOrder,
-          },
-          { signal: abortController.signal }
-        );
-
-        if (currentEpoch !== operationEpoch.current) return;
-
-        loadedScopeRef.current = scopeKey;
-        setTasks(result.tasks || []);
-        if (result.pagination) {
-          setPagination(result.pagination);
-        }
-      } catch (err) {
-        if (currentEpoch !== operationEpoch.current) return;
-        if (err.name === 'AbortError') return;
-
-        const apiErr = ApiError.fromError(err);
-        setError(apiErr);
-        if (!isBackgroundRefresh) {
-          setTasks([]);
-        }
-      } finally {
-        if (currentEpoch === operationEpoch.current) {
-          setIsLoading(false);
-          setIsRefreshing(false);
-          if (activeAbortController.current === abortController) {
-            activeAbortController.current = null;
-          }
+    } finally {
+      if (currentEpoch === operationEpoch.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+        if (activeAbortController.current === abortController) {
+          activeAbortController.current = null;
         }
       }
-    },
-    [
-      workspaceId,
-      projectId,
-      page,
-      statusFilter,
-      priorityFilter,
-      sortBy,
-      sortOrder,
-      options.limit,
-    ]
-  );
+    }
+  }, [
+    workspaceId,
+    projectId,
+    page,
+    search,
+    statusFilter,
+    priorityFilter,
+    sortBy,
+    sortOrder,
+    options.limit,
+  ]);
 
   useEffect(() => {
     loadTasks();
@@ -119,7 +155,7 @@ export const useTasks = (projectId, options = {}) => {
         activeAbortController.current = null;
       }
     };
-  }, [loadTasks]);
+  }, [loadTasks, revision]);
 
   const createTask = useCallback(
     async payload => {
@@ -127,14 +163,56 @@ export const useTasks = (projectId, options = {}) => {
         throw new Error('Workspace and Project IDs are required.');
       }
       const created = await taskApi.createTask(workspaceId, projectId, payload);
-      setTasks(prev => [created, ...prev]);
+      // When the whole project fits on this unfiltered page, the new card
+      // belongs here immediately. Deduplicate a possible earlier socket refresh.
+      if (
+        !search &&
+        statusFilter === 'ALL' &&
+        priorityFilter === 'ALL' &&
+        page === 1 &&
+        pagination?.total < pagination?.limit
+      ) {
+        setTasks(prev =>
+          prev.some(task => task.id === created.id) ? prev : [...prev, created]
+        );
+      }
+      refresh();
       return created;
     },
-    [workspaceId, projectId]
+    [
+      workspaceId,
+      projectId,
+      refresh,
+      page,
+      pagination,
+      search,
+      statusFilter,
+      priorityFilter,
+    ]
   );
 
+  const setStatusFilterSafe = useCallback(val => {
+    setStatusFilter(val);
+    setPage(1);
+  }, []);
+
+  const setPriorityFilterSafe = useCallback(val => {
+    setPriorityFilter(val);
+    setPage(1);
+  }, []);
+
+  const setSortBySafe = useCallback(val => {
+    setSortBy(val);
+    setPage(1);
+  }, []);
+
+  const setSortOrderSafe = useCallback(val => {
+    setSortOrder(val);
+    setPage(1);
+  }, []);
+
   /**
-   * Optimistic reordering with automatic rollback on rejection or ordering conflict
+   * Optimistic reordering with safe single-task rollback on failure or conflict.
    */
   const reorderTask = useCallback(
     async ({ taskId, targetStatus, afterTaskId }) => {
@@ -142,21 +220,18 @@ export const useTasks = (projectId, options = {}) => {
         throw new Error('Workspace and Project IDs are required.');
       }
 
-      // Snapshot previous state for rollback
-      const previousTasks = [...tasks];
+      const originalIndex = tasks.findIndex(task => task.id === taskId);
+      const original = tasks[originalIndex];
+      if (!original) return;
+      const updated = { ...original, status: targetStatus ?? original.status };
 
-      // Tentatively apply local state transition
       setTasks(prev => {
-        const targetTask = prev.find(t => t.id === taskId);
-        if (!targetTask) return prev;
-
-        const updated = {
-          ...targetTask,
-          ...(targetStatus ? { status: targetStatus } : {}),
-        };
-
+        if (!prev.includes(original)) return prev;
         const remaining = prev.filter(t => t.id !== taskId);
 
+        if (afterTaskId === undefined && targetStatus !== original.status) {
+          return [...remaining, updated];
+        }
         if (!afterTaskId) {
           return [updated, ...remaining];
         }
@@ -177,29 +252,22 @@ export const useTasks = (projectId, options = {}) => {
           afterTaskId,
         });
 
-        // Reconcile committed task properties
-        setTasks(prev =>
-          prev.map(t => (t.id === taskId ? { ...t, ...committedTask } : t))
-        );
+        refresh();
         return committedTask;
       } catch (err) {
-        // Roll back on any failure or 409 conflict
-        setTasks(previousTasks);
+        // Another move or a server refresh may already have replaced this card.
+        setTasks(prev => {
+          if (!prev.includes(updated)) return prev;
+          const remaining = prev.filter(task => task !== updated);
+          remaining.splice(originalIndex, 0, original);
+          return remaining;
+        });
+        refresh();
         throw err;
       }
     },
-    [workspaceId, projectId, tasks]
+    [workspaceId, projectId, refresh, tasks]
   );
-
-  const updateTaskInState = useCallback((taskId, updatedFields) => {
-    setTasks(prev => prev.map(t => (t.id === taskId ? { ...t, ...updatedFields } : t)));
-  }, []);
-
-  const removeTaskFromState = useCallback(taskId => {
-    setTasks(prev => prev.filter(t => t.id !== taskId));
-  }, []);
-
-  const refresh = useCallback(() => loadTasks({ silent: true }), [loadTasks]);
 
   return {
     tasks,
@@ -209,18 +277,18 @@ export const useTasks = (projectId, options = {}) => {
     sortBy,
     sortOrder,
     page,
+    searchInput,
+    setSearchInput,
     isLoading,
     isRefreshing,
     error,
-    setStatusFilter,
-    setPriorityFilter,
-    setSortBy,
-    setSortOrder,
+    setStatusFilter: setStatusFilterSafe,
+    setPriorityFilter: setPriorityFilterSafe,
+    setSortBy: setSortBySafe,
+    setSortOrder: setSortOrderSafe,
     setPage,
     createTask,
     reorderTask,
-    updateTaskInState,
-    removeTaskFromState,
     refresh,
   };
 };

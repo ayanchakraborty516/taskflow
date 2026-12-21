@@ -44,7 +44,7 @@ export const useTaskAssignees = (
       setAssignees(fetched || []);
     } catch (err) {
       if (currentEpoch !== operationEpoch.current) return;
-      if (err.name === 'AbortError') return;
+      if (err?.isAborted || err?.name === 'AbortError') return;
 
       const apiErr = ApiError.fromError(err);
       setError(apiErr);

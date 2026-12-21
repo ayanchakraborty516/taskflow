@@ -15,6 +15,7 @@ export const Spinner = ({ size = 'md', className = '', ...props }) => (
     {...props}
   >
     <Loader2
+      aria-hidden="true"
       className={`animate-spin text-accent ${sizeMap[size] || sizeMap.md} ${className}`}
     />
     <span className="sr-only">Loading...</span>

@@ -11,11 +11,16 @@ export const JWT_CONFIG = {
   clockToleranceSeconds: 5,
 };
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export class TokenService {
   constructor(secret = env.JWT_ACCESS_SECRET, currentKeyId = env.JWT_KEY_ID) {
     this.keys = new Map();
     this.currentKeyId = currentKeyId;
     this.keys.set(currentKeyId, secret);
+    if (env.JWT_PREVIOUS_KEY_ID && env.JWT_PREVIOUS_SECRET) {
+      this.keys.set(env.JWT_PREVIOUS_KEY_ID, env.JWT_PREVIOUS_SECRET);
+    }
   }
 
   /**
@@ -55,10 +60,10 @@ export class TokenService {
   /**
    * Signs a short-lived access token with minimal claims and Key Identifier (kid) in header.
    *
-   * @param {Object} params - { userId, sessionId }
+   * @param {Object} params - { userId, sessionId, expiresAt? } (Unix seconds)
    * @returns {string} Signed JWT string
    */
-  generateAccessToken({ userId, sessionId }) {
+  generateAccessToken({ userId, sessionId, expiresAt }) {
     if (!userId || !sessionId) {
       throw AppError.internal(
         'Cannot sign JWT without sub (userId) and sid (sessionId).'
@@ -73,10 +78,18 @@ export class TokenService {
     };
 
     const secret = this.keys.get(this.currentKeyId);
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const expiresIn =
+      expiresAt === undefined
+        ? JWT_CONFIG.expiresInSeconds
+        : Math.min(JWT_CONFIG.expiresInSeconds, expiresAt - issuedAt);
+    if (!Number.isInteger(expiresIn) || expiresIn <= 0) {
+      throw AppError.unauthorized('Access token has expired.', 'TOKEN_EXPIRED');
+    }
 
-    return jwt.sign(payload, secret, {
+    return jwt.sign({ ...payload, iat: issuedAt }, secret, {
       algorithm: JWT_CONFIG.algorithm,
-      expiresIn: JWT_CONFIG.expiresInSeconds,
+      expiresIn,
       keyid: this.currentKeyId,
       header: {
         typ: 'JWT',
@@ -128,8 +141,23 @@ export class TokenService {
         clockTolerance: JWT_CONFIG.clockToleranceSeconds,
       });
 
+      if (
+        typeof payload.sub !== 'string' ||
+        !UUID_REGEX.test(payload.sub) ||
+        typeof payload.sid !== 'string' ||
+        !UUID_REGEX.test(payload.sid)
+      ) {
+        throw AppError.unauthorized(
+          'Invalid access token subject or session identifier.',
+          'INVALID_TOKEN'
+        );
+      }
+
       return payload;
     } catch (err) {
+      if (err instanceof AppError) {
+        throw err;
+      }
       if (err.name === 'TokenExpiredError') {
         throw AppError.unauthorized('Access token has expired.', 'TOKEN_EXPIRED');
       }

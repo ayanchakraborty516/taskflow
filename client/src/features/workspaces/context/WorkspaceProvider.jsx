@@ -5,6 +5,7 @@ import React, {
   useRef,
   useCallback,
   useContext,
+  useMemo,
 } from 'react';
 import { workspaceApi } from '../api/workspaceApi.js';
 import { AuthContext } from '../../../app/providers/AuthProvider.jsx';
@@ -172,7 +173,7 @@ export const WorkspaceProvider = ({ children }) => {
         if (currentEpoch !== operationEpoch.current) {
           return;
         }
-        if (err.name === 'AbortError') {
+        if (err?.isAborted || err?.name === 'AbortError') {
           return;
         }
 
@@ -194,6 +195,14 @@ export const WorkspaceProvider = ({ children }) => {
   const createWorkspace = useCallback(
     async ({ name, slug }) => {
       const createdWorkspace = await workspaceApi.createWorkspace({ name, slug });
+
+      // Cancel any in-flight loadWorkspaces so an older list response cannot
+      // overwrite the newly created workspace or revert active selection.
+      operationEpoch.current += 1;
+      if (activeAbortController.current) {
+        activeAbortController.current.abort();
+        activeAbortController.current = null;
+      }
 
       // Add to list, select as active, update localStorage, set status to READY
       setWorkspaces(prev => {
@@ -267,41 +276,37 @@ export const WorkspaceProvider = ({ children }) => {
   const leaveWorkspace = useCallback(
     async workspaceId => {
       const result = await workspaceApi.leaveWorkspace(workspaceId);
+      const remaining = workspaces.filter(w => w.id !== workspaceId);
+      setWorkspaces(remaining);
 
-      setWorkspaces(prev => {
-        const remaining = prev.filter(w => w.id !== workspaceId);
-
-        if (activeWorkspace?.id === workspaceId) {
-          if (remaining.length > 0) {
-            const nextActive = remaining[0];
-            setActiveWorkspace(nextActive);
-            setStatus(WORKSPACE_STATUS.READY);
-            if (userId) {
-              try {
-                localStorage.setItem(getWorkspaceStorageKey(userId), nextActive.id);
-              } catch {
-                // Ignore storage errors
-              }
+      if (activeWorkspace?.id === workspaceId) {
+        if (remaining.length > 0) {
+          const nextActive = remaining[0];
+          setActiveWorkspace(nextActive);
+          setStatus(WORKSPACE_STATUS.READY);
+          if (userId) {
+            try {
+              localStorage.setItem(getWorkspaceStorageKey(userId), nextActive.id);
+            } catch {
+              // Ignore storage errors
             }
-          } else {
-            setActiveWorkspace(null);
-            setStatus(WORKSPACE_STATUS.EMPTY);
-            if (userId) {
-              try {
-                localStorage.removeItem(getWorkspaceStorageKey(userId));
-              } catch {
-                // Ignore storage errors
-              }
+          }
+        } else {
+          setActiveWorkspace(null);
+          setStatus(WORKSPACE_STATUS.EMPTY);
+          if (userId) {
+            try {
+              localStorage.removeItem(getWorkspaceStorageKey(userId));
+            } catch {
+              // Ignore storage errors
             }
           }
         }
-
-        return remaining;
-      });
+      }
 
       return result;
     },
-    [activeWorkspace?.id, userId]
+    [workspaces, activeWorkspace?.id, userId]
   );
 
   /**
@@ -340,25 +345,41 @@ export const WorkspaceProvider = ({ children }) => {
     }
   }, [isAuthenticated, userId, loadWorkspaces, clearWorkspaceState]);
 
-  const value = {
-    workspaces,
-    activeWorkspace,
-    activeWorkspaceId: activeWorkspace?.id || null,
-    currentUserRole: activeWorkspace?.role || null,
-    status,
-    error,
-    isLoading: status === WORKSPACE_STATUS.LOADING,
-    isReady: status === WORKSPACE_STATUS.READY,
-    isEmpty: status === WORKSPACE_STATUS.EMPTY,
-    loadWorkspaces,
-    selectWorkspace,
-    createWorkspace,
-    refreshActiveWorkspace,
-    updateWorkspace,
-    leaveWorkspace,
-    transferOwnership,
-    clearWorkspaceState,
-  };
+  const value = useMemo(
+    () => ({
+      workspaces,
+      activeWorkspace,
+      activeWorkspaceId: activeWorkspace?.id || null,
+      currentUserRole: activeWorkspace?.role || null,
+      status,
+      error,
+      isLoading: status === WORKSPACE_STATUS.LOADING,
+      isReady: status === WORKSPACE_STATUS.READY,
+      isEmpty: status === WORKSPACE_STATUS.EMPTY,
+      loadWorkspaces,
+      selectWorkspace,
+      createWorkspace,
+      refreshActiveWorkspace,
+      updateWorkspace,
+      leaveWorkspace,
+      transferOwnership,
+      clearWorkspaceState,
+    }),
+    [
+      workspaces,
+      activeWorkspace,
+      status,
+      error,
+      loadWorkspaces,
+      selectWorkspace,
+      createWorkspace,
+      refreshActiveWorkspace,
+      updateWorkspace,
+      leaveWorkspace,
+      transferOwnership,
+      clearWorkspaceState,
+    ]
+  );
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 };

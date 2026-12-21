@@ -151,7 +151,7 @@ export async function runWorkspaceLifecycleSuite(frontendUrl) {
     // -------------------------------------------------------------------------
     // Open create dialog again
     await page.click('button[aria-haspopup="listbox"]');
-    await page.click('div[role="listbox"] button:has-text("Create Workspace")');
+    await page.getByRole('button', { name: 'Create Workspace', exact: true }).click();
     await page.waitForSelector('div[role="dialog"]');
 
     await page.fill('#workspace-name', 'Duplicate Slug Workspace');

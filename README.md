@@ -1,131 +1,98 @@
-# TaskFlow 2.0 — Production-Grade SaaS Foundation
+# TaskFlow 2.0
 
-TaskFlow 2.0 is a multi-tenant workspace and project management platform designed for engineering, product, and operations teams to organize initiatives, tasks, collaboration, notifications, and velocity metrics.
+A full-stack, multi-tenant project and task management SaaS platform built with **React 18**, **Node.js 22 / Express 5**, **PostgreSQL 18 / Prisma 7**, and **Socket.IO**.
 
----
-
-## 1. Technology Stack
-
-| Layer                  | Technology        | Version        | Purpose                                              |
-| :--------------------- | :---------------- | :------------- | :--------------------------------------------------- |
-| **Runtime**            | Node.js           | `22.x LTS`     | Enterprise ES Modules runtime                        |
-| **Backend**            | Express           | `5.0.1`        | Modular HTTP server & middleware foundation          |
-| **Database**           | PostgreSQL        | `18.x`         | Primary relational persistent data store             |
-| **ORM (Planned)**      | Prisma ORM        | `5.22.0`       | Type-safe schema, migrations, and query generation   |
-| **Frontend**           | React             | `18.3.1`       | Declarative user interface library                   |
-| **Bundler**            | Vite              | `6.0.3`        | High-performance frontend build pipeline             |
-| **Styling**            | Tailwind CSS      | `3.4.17`       | Utility-first design tokens & dark premium theme     |
-| **Routing**            | React Router      | `6.28.0`       | Client-side routing with HTML5 history navigation    |
-| **Icons**              | Lucide React      | `0.468.0`      | Accessible SVG icon system                           |
-| **Testing**            | Vitest            | `2.1.8`        | Native ESM test runner for server and client         |
-| **Linter / Formatter** | ESLint + Prettier | `9.16` / `3.4` | Code quality, flat config, and deterministic styling |
+Designed around strict workspace/project tenant isolation, concurrency-safe PostgreSQL locking, session-family refresh-token rotation, real-time collaboration, and zero fake data.
 
 ---
 
-## 2. Monorepo Structure
+## Key Features
+
+- **Authentication & Session Security:** Argon2id password hashing, short-lived in-memory JWT access tokens, HttpOnly SHA-256-hashed rotating refresh cookies with session-family replay detection, 3-second concurrent-refresh grace window, CSRF custom header + Origin enforcement, cross-tab Web Locks synchronization, and password reset/change flows.
+- **Multi-Tenant Workspaces & Invitations:** Create/switch/rename workspaces, role-based access control (`OWNER`, `ADMIN`, `MEMBER`, `VIEWER`), hashed fragment-token email invitations (`#token=...` scrubbed immediately from URL), member management, and atomic ownership transfer.
+- **Projects & Membership:** Project creation with server-generated keys, lifecycle status management (`ACTIVE`, `COMPLETED`, `ARCHIVED`), project roles (`LEAD`, `CONTRIBUTOR`, `VIEWER`), Workspace Admin lead-recovery, and canonical lock ordering (`workspaces -> projects -> workspace_members -> project_members -> tasks`).
+- **Tasks, Kanban Board & Collaboration:** Atomic project-scoped task keys (`OPS-1`, `OPS-2`), Kanban board with mid-column drag-and-drop reordering and precision rebalancing, sortable List view, filters & pagination, task deletion, multi-user assignees, subtask checklists with progress tracking, comments with 15-minute edit window, full task activity timeline, and **safe file attachments** (MIME allowlist, magic-byte check, 5 MB limit, `nosniff` + sandboxed download).
+- **Live Dashboard & My Tasks:** Database-backed KPI cards, task status breakdown, recent projects, upcoming deadlines, activity feed, and a personal cross-project work queue (`Assigned to me`, `Reported by me`, `All mine`).
+- **Notifications & Real-Time Updates:** Persistent database-backed notification bell with unread counts, mark-read / mark-all-read, and DB-authorized Socket.IO rooms for instant task, comment, subtask, assignee, attachment, and notification updates.
+
+---
+
+## Technology Stack
+
+| Layer                 | Technologies                                                                                                          |
+| :-------------------- | :-------------------------------------------------------------------------------------------------------------------- |
+| **Frontend**          | React 18, Vite 6, React Router 6, Tailwind CSS 3, Lucide Icons, Socket.IO Client                                      |
+| **Backend**           | Node.js 22 (ESM), Express 5, Prisma 7 (`@prisma/adapter-pg`), Socket.IO, Zod, Pino, Helmet, Multer, `@node-rs/argon2` |
+| **Database**          | PostgreSQL 18 (composite foreign keys, partial unique indexes, CHECK constraints)                                     |
+| **Testing**           | Vitest, Supertest, React Testing Library, Playwright (Chromium), `@axe-core/playwright`                               |
+| **Deployment Target** | Vercel (frontend) · Render (API + WebSockets) · Neon (PostgreSQL) · Resend (email) · S3/R2 (optional attachments)     |
+
+---
+
+## Monorepo Layout
 
 ```text
 taskflow-v2/
-├── client/                     # Frontend React SPA
-│   ├── public/                 # Static assets & redirects
+├── client/                  # React 18 + Vite 6 SPA (vercel.json included)
+│   └── src/
+│       ├── app/             # App router (lazy code splitting + ErrorBoundary) & AuthProvider
+│       ├── components/      # Shell layout & shared accessible UI primitives
+│       ├── features/        # auth, workspaces, projects, tasks, dashboard, notifications
+│       ├── lib/             # apiClient, apiError, tokenStore, tabCoordinator, socketClient
+│       ├── routes/          # DashboardPage, ProjectsPage, MyTasksPage, SettingsPage, guards
+│       └── tests/           # Vitest + React Testing Library suites
+├── server/                  # Express 5 modular monolith
+│   ├── prisma/              # schema.prisma, migrations/, rls.sql, seed.js
 │   ├── src/
-│   │   ├── app/                # App root & route providers
-│   │   ├── components/         # UI Design System & Shell layout
-│   │   │   ├── layout/         # AppShell, Sidebar, TopNav, MobileNav
-│   │   │   └── ui/             # Button, Input, Card, Badge, Loading, EmptyState
-│   │   ├── features/           # Feature-specific modules (future phases)
-│   │   ├── hooks/              # Custom React hooks
-│   │   ├── lib/                # Utility helpers & class merger
-│   │   ├── routes/             # Foundation UI pages (Dashboard, Projects, Tasks, Settings, 404)
-│   │   ├── styles/             # Global CSS & Tailwind directives
-│   │   └── tests/              # Vitest + React Testing Library integration tests
-│   ├── index.html
-│   ├── package.json
-│   ├── postcss.config.js
-│   ├── tailwind.config.js
-│   └── vite.config.js
-├── server/                     # Backend Express 5 modular monolith
-│   ├── prisma/
-│   │   └── schema.prisma       # Prisma datasource & client configuration
-│   ├── src/
-│   │   ├── config/             # Environment validation, CORS, and Pino logging
-│   │   ├── database/           # PostgreSQL connection lifecycle & readiness probe
-│   │   ├── middleware/         # Centralized error handler & 404 interceptor
-│   │   ├── modules/
-│   │   │   └── health/         # GET /api/v1/health & GET /api/v1/ready
-│   │   ├── realtime/           # Real-time event gateway (future phases)
-│   │   ├── utils/              # AppError operational error model
-│   │   ├── app.js              # Express application assembly & security chain
-│   │   └── server.js           # HTTP listener & graceful shutdown orchestrator
-│   ├── tests/                  # Vitest server integration test suites
-│   ├── .env.example            # Environment configuration template
-│   └── package.json
-├── docs/                       # Architecture & engineering documentation
-│   ├── architecture.md         # System architecture & layers
-│   ├── development.md          # Local developer workflows & scripts
-│   └── database-plan.md        # PostgreSQL & Prisma multi-tenant data model plan
-├── .editorconfig               # Consistent cross-editor formatting rules
-├── .gitignore                  # Git exclusions & secret isolation
-├── .prettierrc                 # Deterministic code formatting configuration
-├── eslint.config.js            # Flat ESLint configuration (browser + node)
-├── package.json                # Root workspaces & task scripts
-└── README.md
+│   │   ├── config/          # env validation, CORS, DB config/SSL, Pino logger + redaction
+│   │   ├── database/        # Unified pg.Pool + PrismaClient, health probe, transactions
+│   │   ├── middleware/      # Sanitized centralized error handler & 404 handler
+│   │   ├── modules/         # health, auth, users, workspaces, projects, tasks,
+│   │   │                    # dashboard, notifications, attachments
+│   │   └── realtime/        # DB-authenticated Socket.IO server
+│   └── tests/               # Unit, integration, security & PostgreSQL concurrency suites
+├── e2e/                     # 19 Playwright real-browser acceptance suites
+├── scripts/db/              # Least-privilege role provisioning/verification/rollback SQL
+├── docs/                    # Architecture, database, tenant-isolation & deployment docs
+└── render.yaml              # Render web-service blueprint
 ```
 
 ---
 
-## 3. Quick Start (Windows PowerShell)
-
-### Prerequisites
-
-- **Node.js**: `v22.x` (LTS recommended)
-- **npm**: `v10.x` or `v11.x`
-- **PostgreSQL**: Installed and running on port `5432`
-
-### 1. Install Monorepo Dependencies
+## Local Development
 
 ```powershell
+# 1. Install dependencies
 npm install
-```
 
-### 2. Configure Backend Environment
-
-```powershell
+# 2. Configure backend env (set local PostgreSQL URLs)
 Copy-Item server/.env.example server/.env
-```
 
-_(Optionally adjust `PORT` or `DATABASE_URL` in `server/.env` if your local PostgreSQL instance uses custom credentials)._
+# 3. Apply migrations & generate Prisma client
+npm run prisma:generate --workspace=server
+npx --workspace=server prisma migrate deploy
 
-### 3. Run Quality Verification
-
-```powershell
-# Format check
-npm run format:check
-
-# ESLint validation
-npm run lint
-
-# Run all automated tests (client + server)
-npm test
-
-# Build client bundle
-npm run build
-```
-
-### 4. Start Development Servers
-
-```powershell
+# 4. Run frontend (http://localhost:5173) and backend (http://localhost:5000)
 npm run dev
 ```
 
-- **Frontend**: `http://localhost:5173`
-- **Backend API**: `http://localhost:5000/api/v1/health`
+### Quality & Test Commands
+
+```powershell
+npm run format:check
+npm run lint
+npm run test          # Server + Client Vitest suites (mutating tests use TEST_DATABASE_URL)
+npm run build         # Production Vite build
+npm run test:e2e      # Playwright Chromium suites against taskflow_v2_test
+```
+
+See [docs/deployment.md](docs/deployment.md) for the complete **Vercel + Render + Neon** deployment checklist.
 
 ---
 
-## 4. Phase 1 Verification Summary
+## Security Highlights
 
-- **Frontend Suite**: 5/5 integration tests passing (shell, routing, 404 page, mobile drawer, design system).
-- **Backend Suite**: 10/10 integration tests passing (health check, 404 handling, error sanitization, env validation, readiness failure/success).
-- **Code Quality**: 0 ESLint errors, 0 ESLint warnings, 100% Prettier compliant.
-- **Production Build**: Clean Vite build generating optimized assets in `client/dist`.
+- **Log Redaction:** `req.headers.authorization`, `req.headers.cookie`, `res.headers['set-cookie']`, emails, IPs, User-Agents, and tokens are redacted.
+- **Production Fail-Closed Config:** Rejects weak/default JWT & rate-limit secrets, missing `DATABASE_URL`, non-HTTPS `CLIENT_ORIGIN`, and `COOKIE_TOPOLOGY=local` when `NODE_ENV=production`.
+- **Upload Safety:** Strict MIME + extension allowlist (blocks HTML/SVG/JS/executables), magic-byte signature validation, randomized UUID storage keys, path-traversal guards, `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, and `Content-Security-Policy: sandbox`.
+- **Tenant Isolation:** Every backend query scopes by `workspaceId`, reinforced by PostgreSQL composite foreign keys and anti-enumeration `404` responses. Hardened least-privilege role & RLS blueprints live in `server/prisma/rls.sql` and `scripts/db/`.

@@ -1,3 +1,4 @@
+import { expect } from '@playwright/test';
 import {
   launchBrowser,
   createMonitoredContext,
@@ -113,11 +114,23 @@ export async function runKanbanBoardSuite(frontendUrl) {
     // -------------------------------------------------------------------------
     // 2. Keyboard-Driven Task Status Movement
     // -------------------------------------------------------------------------
+    // A second tab watches only high-priority tasks. Changes must arrive without
+    // reloading the tab and must respect the observer's own query.
+    const observer = await context.newPage();
+    await observer.goto(`${page.url()}?tab=TASKS`, { waitUntil: 'domcontentloaded' });
+    await observer.getByLabel('Filter by priority').selectOption('HIGH');
+    const observedCards = observer.getByTestId(/^task-card-/);
+    await expect(observedCards).toHaveCount(1);
+    await expect(observer.getByTestId('task-column-TODO')).toContainText('OPS-1');
+    await observedCards.click();
+    const draftTitle = observer.locator('#task-drawer-title');
+    await draftTitle.fill('Database pool draft');
+
     // Move "OPS-1" from TODO to IN_PROGRESS via the card options menu
     const ops1Card = page.locator('div[data-testid*="task-card"]:has-text("OPS-1")');
-    await ops1Card.locator('button[aria-label*="Options for task"]').click();
-    await page.waitForSelector('text=Move to status');
-    await page.click('button:has-text("In Progress")');
+    await ops1Card.getByRole('button', { name: /Options for task/ }).press('Enter');
+    await expect(page.getByRole('menuitem', { name: 'In Progress' })).toBeFocused();
+    await page.keyboard.press('Enter');
 
     // Verify OPS-1 is now in In Progress column
     await inProgressCol
@@ -135,6 +148,10 @@ export async function runKanbanBoardSuite(frontendUrl) {
       inProgressCount === '1' && todoCountAfterMove === '2'
     );
 
+    await expect(observer.getByTestId('task-column-IN_PROGRESS')).toContainText('OPS-1');
+    await expect(observer.locator('#task-drawer-status')).toHaveValue('IN_PROGRESS');
+    await expect(draftTitle).toHaveValue('Database pool draft');
+
     // Move OPS-1 from IN_PROGRESS to IN_REVIEW
     await inProgressCol
       .locator('div[data-testid*="task-card"]:has-text("OPS-1")')
@@ -144,6 +161,17 @@ export async function runKanbanBoardSuite(frontendUrl) {
     await page.click('button:has-text("In Review")');
 
     await inReviewCol.locator('text=OPS-1').waitFor({ state: 'visible', timeout: 10000 });
+    await expect(observer.getByTestId('task-column-IN_REVIEW')).toContainText('OPS-1');
+    await expect(observedCards).toHaveCount(1);
+    recordResult('A filtered board receives successive live moves in a second tab', true);
+    await expect(observer.locator('#task-drawer-status')).toHaveValue('IN_REVIEW');
+    await observer.getByRole('button', { name: 'Save Details' }).click();
+    await expect(inReviewCol).toContainText('Database pool draft');
+    recordResult(
+      'An open draft survives live moves and saves without reverting the status',
+      true
+    );
+    await observer.close();
     const inReviewCount = await inReviewCol
       .locator('span.font-mono.rounded-full')
       .innerText();
@@ -184,39 +212,29 @@ export async function runKanbanBoardSuite(frontendUrl) {
     // 4. Task Search and Priority Filtering
     // -------------------------------------------------------------------------
     // Search for "Docker"
-    const searchInput = page.locator('input[aria-label="Search within loaded tasks"]');
+    const searchInput = page.getByRole('searchbox', { name: 'Search project tasks' });
+    const cards = page.getByTestId(/^task-card-/);
     await searchInput.fill('Docker');
     // Only OPS-2 should match
-    await page.waitForTimeout(300); // Debounce / filter update
-    const visibleCardsAfterSearch = await page
-      .locator('div[data-testid*="task-card"]')
-      .count();
-    const ops2Visible = await page
-      .locator('div[data-testid*="task-card"]:has-text("OPS-2")')
-      .isVisible();
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText('OPS-2');
 
     // Clear search
     await searchInput.fill('');
-    await page.waitForTimeout(300);
+    await expect(cards).toHaveCount(3);
 
     // Filter by Priority: HIGH
     await page.selectOption('select[aria-label="Filter by priority"]', 'HIGH');
-    await page.waitForTimeout(300);
-    const highCardsCount = await page.locator('div[data-testid*="task-card"]').count();
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText('OPS-1');
 
     // Reset priority filter
     await page.selectOption('select[aria-label="Filter by priority"]', 'ALL');
-    await page.waitForTimeout(300);
-    const totalRestoredCards = await page
-      .locator('div[data-testid*="task-card"]')
-      .count();
+    await expect(cards).toHaveCount(3);
 
     recordResult(
       '6. Task search query and priority filter accurately isolate matching tasks and reset seamlessly',
-      visibleCardsAfterSearch === 1 &&
-        ops2Visible &&
-        highCardsCount === 1 &&
-        totalRestoredCards === 3
+      true
     );
 
     await captureScreenshot(page, 'kanban-board-complete.png');

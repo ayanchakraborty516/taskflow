@@ -54,7 +54,7 @@ export const useTaskActivities = (projectId, taskId, options = {}) => {
         }
       } catch (err) {
         if (currentEpoch !== operationEpoch.current) return;
-        if (err.name === 'AbortError') return;
+        if (err?.isAborted || err?.name === 'AbortError') return;
 
         const apiErr = ApiError.fromError(err);
         setError(apiErr);
@@ -91,7 +91,7 @@ export const useTaskActivities = (projectId, taskId, options = {}) => {
     pagination,
     isLoading,
     error,
-    refresh: () => loadActivities(1),
+    refresh: loadActivities,
   };
 };
 

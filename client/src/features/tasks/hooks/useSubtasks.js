@@ -39,7 +39,7 @@ export const useSubtasks = (projectId, taskId, initialSubtasks = [], options = {
       setSubtasks(fetched || []);
     } catch (err) {
       if (currentEpoch !== operationEpoch.current) return;
-      if (err.name === 'AbortError') return;
+      if (err?.isAborted || err?.name === 'AbortError') return;
 
       const apiErr = ApiError.fromError(err);
       setError(apiErr);
@@ -84,7 +84,9 @@ export const useSubtasks = (projectId, taskId, initialSubtasks = [], options = {
       const created = await taskApi.createSubtask(workspaceId, projectId, taskId, {
         title,
       });
-      setSubtasks(prev => [...prev, created]);
+      setSubtasks(prev =>
+        prev.some(item => item.id === created.id) ? prev : [...prev, created]
+      );
       return created;
     },
     [workspaceId, projectId, taskId]

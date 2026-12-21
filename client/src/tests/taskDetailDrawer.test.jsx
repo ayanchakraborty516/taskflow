@@ -1,14 +1,18 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import TaskDetailDrawer from '../features/tasks/components/TaskDetailDrawer.jsx';
 import { WorkspaceContext } from '../features/workspaces/context/WorkspaceProvider.jsx';
 import { taskApi } from '../features/tasks/api/taskApi.js';
 import { ApiError } from '../lib/api/apiError.js';
+import { getSocket } from '../lib/realtime/socketClient.js';
+
+vi.mock('../lib/realtime/socketClient.js', () => ({ getSocket: vi.fn() }));
 
 describe('TaskDetailDrawer: Metadata, Tabs, Role Gating & Collaboration', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    getSocket.mockReturnValue(null);
   });
 
   afterEach(() => {
@@ -81,14 +85,14 @@ describe('TaskDetailDrawer: Metadata, Tabs, Role Gating & Collaboration', () => 
     expect(screen.getByText('PLC-1')).toBeInTheDocument();
   });
 
-  it('2. updates task metadata and calls updateTask API', async () => {
+  it('2. explains invalid edits and saves corrected task metadata', async () => {
     vi.spyOn(taskApi, 'getTask').mockResolvedValueOnce(mockTask);
     vi.spyOn(taskApi, 'listTaskAssignees').mockResolvedValueOnce(mockTask.assignees);
     vi.spyOn(taskApi, 'listSubtasks').mockResolvedValueOnce(mockTask.subtasks);
     vi.spyOn(taskApi, 'listComments').mockResolvedValueOnce({
       comments: mockTask.comments,
     });
-    vi.spyOn(taskApi, 'listTaskActivities').mockResolvedValueOnce({ activities: [] });
+    vi.spyOn(taskApi, 'listTaskActivities').mockResolvedValue({ activities: [] });
 
     const updateSpy = vi.spyOn(taskApi, 'updateTask').mockResolvedValueOnce({
       ...mockTask,
@@ -113,25 +117,84 @@ describe('TaskDetailDrawer: Metadata, Tabs, Role Gating & Collaboration', () => 
     );
 
     const titleInput = await screen.findByDisplayValue('Design DB Schemas');
+    const saveBtn = screen.getByRole('button', { name: /save details/i });
+    fireEvent.change(titleInput, { target: { value: '  ' } });
+    fireEvent.click(saveBtn);
+    expect(screen.getByRole('alert')).toHaveTextContent('Task title is required');
+    expect(updateSpy).not.toHaveBeenCalled();
+
     fireEvent.change(titleInput, { target: { value: 'Design DB Schemas v2' } });
 
     const statusSelect = screen.getByLabelText(/status/i);
     fireEvent.change(statusSelect, { target: { value: 'IN_PROGRESS' } });
 
-    const saveBtn = screen.getByRole('button', { name: /save details/i });
     fireEvent.click(saveBtn);
 
     await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith(
-        'ws-1',
-        'proj-1',
-        'task-101',
-        expect.objectContaining({
-          title: 'Design DB Schemas v2',
-          status: 'IN_PROGRESS',
-        })
-      );
+      expect(updateSpy).toHaveBeenCalledWith('ws-1', 'proj-1', 'task-101', {
+        title: 'Design DB Schemas v2',
+        status: 'IN_PROGRESS',
+      });
     });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves a draft during live updates and saves only the edited field', async () => {
+    const listeners = new Map();
+    getSocket.mockReturnValue({
+      on: (event, handler) => listeners.set(event, handler),
+      off: event => listeners.delete(event),
+    });
+    vi.spyOn(taskApi, 'getTask').mockResolvedValue(mockTask);
+    vi.spyOn(taskApi, 'listTaskAssignees').mockResolvedValue(mockTask.assignees);
+    vi.spyOn(taskApi, 'listSubtasks').mockResolvedValue(mockTask.subtasks);
+    const comments = vi
+      .spyOn(taskApi, 'listComments')
+      .mockResolvedValue({ comments: [] });
+    vi.spyOn(taskApi, 'listTaskActivities').mockResolvedValue({ activities: [] });
+    const moved = {
+      ...mockTask,
+      workspaceId: 'ws-1',
+      projectId: 'proj-1',
+      status: 'IN_REVIEW',
+      updatedAt: '2026-12-10T12:01:00.000Z',
+    };
+    const save = vi
+      .spyOn(taskApi, 'updateTask')
+      .mockResolvedValue({ ...moved, title: 'Draft' });
+    const { unmount } = render(
+      <WorkspaceContext.Provider value={{ activeWorkspaceId: 'ws-1' }}>
+        <TaskDetailDrawer
+          isOpen
+          onClose={vi.fn()}
+          projectId="proj-1"
+          taskId={mockTask.id}
+          project={mockProject}
+          workspaceRole="OWNER"
+          currentUserId="user-1"
+        />
+      </WorkspaceContext.Provider>
+    );
+    const title = await screen.findByDisplayValue(mockTask.title);
+    fireEvent.change(title, { target: { value: 'Draft' } });
+    await act(async () => {
+      listeners.get('task:reordered')({ task: moved });
+      listeners.get('task:updated')({
+        task: { ...moved, status: 'TODO', updatedAt: '2026-12-10T12:00:00.000Z' },
+      });
+      listeners.get('comment:updated')({ taskId: 'other-task' });
+    });
+    expect(comments).toHaveBeenCalledTimes(1);
+    await act(async () => listeners.get('comment:updated')({ taskId: mockTask.id }));
+    expect(comments).toHaveBeenCalledTimes(2);
+    expect(title).toHaveValue('Draft');
+    expect(screen.getByLabelText(/status/i)).toHaveValue('IN_REVIEW');
+    fireEvent.click(screen.getByRole('button', { name: /save details/i }));
+    await screen.findByText('Changes saved successfully!');
+    expect(save).toHaveBeenCalledWith('ws-1', 'proj-1', mockTask.id, { title: 'Draft' });
+    unmount();
+    expect(listeners.size).toBe(0);
   });
 
   it('3. renders read-only badge and disables form controls when project is ARCHIVED', async () => {

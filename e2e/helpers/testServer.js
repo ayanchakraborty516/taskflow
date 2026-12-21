@@ -17,6 +17,8 @@ const { default: app } = await import('../../server/src/app.js');
 const { getPrismaClient, disconnectPrisma } =
   await import('../../server/src/database/prisma.js');
 const { emailService } = await import('../../server/src/modules/auth/email.service.js');
+const { initRealtimeServer, closeRealtimeServer } =
+  await import('../../server/src/realtime/socket.js');
 
 let backendServer = null;
 let viteServer = null;
@@ -36,6 +38,7 @@ export async function startTestEnvironment() {
 
   // Start Express backend on port 5000
   backendServer = http.createServer(app);
+  initRealtimeServer(backendServer);
   await new Promise((resolve, reject) => {
     backendServer.listen(5000, '127.0.0.1', () => {
       resolve();
@@ -69,8 +72,8 @@ export async function startTestEnvironment() {
     // ignore
   }
 
-  // Restore original cwd
-  process.chdir(originalCwd);
+  // Vite's optimizer resolves esbuild output paths relative to the working
+  // directory, including after startup. Restore it only after Vite closes.
 
   return {
     backendUrl: 'http://localhost:5000',
@@ -90,9 +93,8 @@ export async function stopTestEnvironment() {
   }
 
   if (backendServer) {
-    await new Promise(resolve => {
-      backendServer.close(() => resolve());
-    });
+    // Socket.IO closes its underlying HTTP server too.
+    await closeRealtimeServer();
     backendServer = null;
   }
 

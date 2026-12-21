@@ -1,4 +1,5 @@
 import { checkDatabaseReadiness } from '../../database/connection.js';
+import env from '../../config/env.js';
 
 export const getHealth = (_req, res) => {
   return res.status(200).json({
@@ -44,7 +45,10 @@ export const getReadiness = async (_req, res) => {
       checks: {
         database: {
           status: 'unreachable',
-          error: dbStatus.error || 'Connection refused',
+          error:
+            env.NODE_ENV === 'production'
+              ? 'Database unavailable'
+              : dbStatus.error || 'Connection refused',
         },
       },
     },

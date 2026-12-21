@@ -89,13 +89,27 @@ export const refresh = async (req, res, next) => {
     });
   } catch (error) {
     if (
-      error.errorCode === 'SESSION_REVOKED_REPLAY_DETECTED' ||
-      error.errorCode === 'SESSION_FAMILY_REVOKED' ||
-      error.errorCode === 'SESSION_EXPIRED'
+      error.code === 'SESSION_REVOKED_REPLAY_DETECTED' ||
+      error.code === 'SESSION_FAMILY_REVOKED' ||
+      error.code === 'SESSION_EXPIRED'
     ) {
       res.clearCookie(REFRESH_COOKIE_NAME, getClearCookieOptions());
     }
     next(error);
+  }
+};
+
+export const syncSession = async (req, res, next) => {
+  try {
+    const data = await authService.syncSession({
+      userId: req.user.id,
+      sessionId: req.user.sessionId,
+      expiresAt: req.accessTokenExpiry,
+      rawRefreshToken: req.cookies?.[REFRESH_COOKIE_NAME],
+    });
+    res.set('Cache-Control', 'no-store').status(200).json({ success: true, data });
+  } catch (err) {
+    next(err);
   }
 };
 
@@ -140,7 +154,9 @@ export const logoutAll = async (req, res, next) => {
       },
     });
   } catch (error) {
-    res.clearCookie(REFRESH_COOKIE_NAME, getClearCookieOptions());
+    if (error?.statusCode === 401 || error?.statusCode === 403) {
+      res.clearCookie(REFRESH_COOKIE_NAME, getClearCookieOptions());
+    }
     next(error);
   }
 };
@@ -187,6 +203,9 @@ export const resetPassword = async (req, res, next) => {
       password,
     });
 
+    // Clear any existing refresh cookie on this browser since all sessions are revoked
+    res.clearCookie(REFRESH_COOKIE_NAME, getClearCookieOptions());
+
     return res.status(200).json({
       success: true,
       data: result,
@@ -223,6 +242,7 @@ export default {
   register,
   login,
   refresh,
+  syncSession,
   logout,
   logoutAll,
   getMe,

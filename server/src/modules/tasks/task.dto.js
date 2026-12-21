@@ -56,7 +56,8 @@ export const toTaskDTO = task => {
     assignees: task.assignees ? task.assignees.map(toTaskAssigneeDTO) : undefined,
     subtasks: task.subtasks ? task.subtasks.map(toSubtaskDTO) : undefined,
     comments: task.comments ? task.comments.map(toTaskCommentDTO) : undefined,
-    dueDate: task.dueDate ? task.dueDate.toISOString() : null,
+    dueDate:
+      task.dueDate instanceof Date ? task.dueDate.toISOString() : task.dueDate || null,
     position: task.position ?? 0,
     createdAt:
       task.createdAt instanceof Date ? task.createdAt.toISOString() : task.createdAt,
@@ -145,11 +146,21 @@ export const sanitizeActivityMetadata = (eventType, rawMetadata) => {
         to: rawMetadata.to ?? null,
       };
 
+    case 'CREATED':
+      return {
+        title: rawMetadata.title ?? null,
+        priority: rawMetadata.priority ?? null,
+      };
+
     case 'UPDATED':
       if (rawMetadata.action) {
         return {
           action: rawMetadata.action,
           subtaskId: rawMetadata.subtaskId ?? null,
+          ...(rawMetadata.field ? { field: rawMetadata.field } : {}),
+          ...(rawMetadata.titleChanged !== undefined
+            ? { titleChanged: Boolean(rawMetadata.titleChanged) }
+            : {}),
           ...(rawMetadata.isCompleted !== undefined
             ? { isCompleted: Boolean(rawMetadata.isCompleted) }
             : {}),
@@ -170,8 +181,17 @@ export const sanitizeActivityMetadata = (eventType, rawMetadata) => {
       };
 
     case 'COMMENTED':
+    case 'COMMENT_EDITED':
+    case 'COMMENT_DELETED':
       return {
         commentId: rawMetadata.commentId ?? null,
+      };
+
+    case 'ATTACHMENT_UPLOADED':
+    case 'ATTACHMENT_DELETED':
+      return {
+        attachmentId: rawMetadata.attachmentId ?? null,
+        fileName: rawMetadata.fileName ?? null,
       };
 
     default: {

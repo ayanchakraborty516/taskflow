@@ -18,6 +18,7 @@ import {
 import emailService from '../auth/email.service.js';
 import logger from '../../config/logger.js';
 import AppError from '../../utils/AppError.js';
+import { evictUserFromWorkspaceRoom } from '../../realtime/socket.js';
 
 /**
  * TaskFlow 2.0 — Workspace Service
@@ -577,6 +578,11 @@ export class WorkspaceService {
         );
       }
 
+      if (new Date() > new Date(currentInvite.expires_at)) {
+        await this.repository.expireInvitation(discovery.id, tx);
+        throw AppError.badRequest('Invitation has expired.', 'INVITATION_EXPIRED');
+      }
+
       // 3. Mark as DECLINED
       const updated = await this.repository.updateInvitationStatus(
         discovery.id,
@@ -678,7 +684,7 @@ export class WorkspaceService {
       );
     }
 
-    return executeTransaction(async tx => {
+    const { projectIds, result } = await executeTransaction(async tx => {
       // 1. Lock workspace
       await this.repository.lockWorkspace(workspaceId, tx);
 
@@ -708,14 +714,26 @@ export class WorkspaceService {
 
       assertCanRemoveMember(actor.role, target.role);
 
-      // 5. Delete member record
+      // Collect all workspace project rooms to evict post-commit
+      const projectRows = await tx.project.findMany({
+        where: { workspaceId },
+        select: { id: true },
+      });
+
+      // 5. Delete member record (cascades project memberships in this workspace)
       await this.repository.removeMember(workspaceId, targetUserId, tx);
 
       return {
-        memberId: targetUserId,
-        removed: true,
+        projectIds: projectRows.map(p => p.id),
+        result: {
+          memberId: targetUserId,
+          removed: true,
+        },
       };
     });
+
+    evictUserFromWorkspaceRoom(targetUserId, workspaceId, projectIds);
+    return result;
   }
 
   /**
@@ -731,7 +749,7 @@ export class WorkspaceService {
       throw AppError.unauthorized('Authentication required.', 'UNAUTHORIZED');
     }
 
-    return executeTransaction(async tx => {
+    const { projectIds, result } = await executeTransaction(async tx => {
       // 1. Lock workspace
       await this.repository.lockWorkspace(workspaceId, tx);
 
@@ -755,14 +773,26 @@ export class WorkspaceService {
         }
       }
 
+      // Collect all workspace project rooms to evict post-commit
+      const projectRows = await tx.project.findMany({
+        where: { workspaceId },
+        select: { id: true },
+      });
+
       // 4. Delete membership
       await this.repository.removeMember(workspaceId, userId, tx);
 
       return {
-        workspaceId,
-        left: true,
+        projectIds: projectRows.map(p => p.id),
+        result: {
+          workspaceId,
+          left: true,
+        },
       };
     });
+
+    evictUserFromWorkspaceRoom(userId, workspaceId, projectIds);
+    return result;
   }
 
   /**

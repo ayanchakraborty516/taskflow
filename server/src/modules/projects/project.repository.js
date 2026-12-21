@@ -224,7 +224,6 @@ export class ProjectRepository {
       return result[0].task_sequence;
     } catch (err) {
       if (
-        err.code === 'P2010' ||
         err.rawCode === '22003' ||
         err.meta?.code === '22003' ||
         (err.message || '').includes('integer out of range')

@@ -1,6 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import TaskBoard from '../features/tasks/components/TaskBoard.jsx';
 import TaskCard from '../features/tasks/components/TaskCard.jsx';
 import TaskList from '../features/tasks/components/TaskList.jsx';
@@ -85,6 +86,25 @@ describe('Task Board & List Components', () => {
       expect(screen.getByText('Audit Performance')).toBeInTheDocument();
     });
 
+    it('appends a card dropped below its own column, ignoring previous hover positions', async () => {
+      const reorder = vi.fn().mockResolvedValue({ key: 'APL-1' });
+      const tasks = mockTasks.map(task => ({ ...task, status: 'TODO' }));
+      render(<TaskBoard tasks={tasks} onReorderTask={reorder} />);
+      const column = screen.getByTestId('task-column-TODO');
+      const dataTransfer = {
+        getData: () => JSON.stringify({ taskId: 'task-1', status: 'TODO' }),
+      };
+      fireEvent.dragOver(screen.getByTestId('task-card-task-1'), { dataTransfer });
+      fireEvent.dragOver(column, { dataTransfer });
+      fireEvent.drop(column, { dataTransfer });
+      expect(reorder).toHaveBeenCalledWith({
+        taskId: 'task-1',
+        targetStatus: 'TODO',
+        afterTaskId: 'task-3',
+      });
+      await screen.findByText(/APL-1 moved/);
+    });
+
     it('2. clicking a task card triggers onSelectTask', () => {
       const selectSpy = vi.fn();
       render(
@@ -134,11 +154,22 @@ describe('Task Board & List Components', () => {
         />
       );
 
+      const user = userEvent.setup();
       const menuBtn = screen.getByRole('button', { name: /options for task/i });
-      fireEvent.click(menuBtn);
+      menuBtn.focus();
+      await user.keyboard('{ArrowUp}');
+      expect(screen.getByRole('menuitem', { name: /cancelled/i })).toHaveFocus();
+      await user.keyboard('{Escape}');
+      expect(menuBtn).toHaveFocus();
+      expect(reorderSpy).not.toHaveBeenCalled();
 
-      const inProgressOption = screen.getByRole('button', { name: /^in progress$/i });
-      fireEvent.click(inProgressOption);
+      await user.keyboard('{Enter}{ArrowDown}');
+      expect(screen.getByRole('menuitem', { name: /in review/i })).toHaveFocus();
+      await user.keyboard('{ArrowUp}');
+      expect(screen.getByRole('menuitem', { name: /^in progress$/i })).toHaveFocus();
+      await user.keyboard('{Enter}');
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+      expect(menuBtn).toHaveFocus();
 
       expect(reorderSpy).toHaveBeenCalledWith({
         taskId: 'task-1',
@@ -220,7 +251,9 @@ describe('Task Board & List Components', () => {
       expect(viewModeSpy).toHaveBeenCalledWith('list');
 
       // Change search query
-      const searchInput = screen.getByPlaceholderText(/search loaded tasks/i);
+      const searchInput = screen.getByRole('searchbox', {
+        name: /search project tasks/i,
+      });
       fireEvent.change(searchInput, { target: { value: 'API' } });
       expect(searchSpy).toHaveBeenCalledWith('API');
 

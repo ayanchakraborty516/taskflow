@@ -71,8 +71,8 @@ export const TaskFilters = ({
           ))}
         </select>
 
-        {/* Status Filter (Only useful in list view) */}
-        {viewMode === 'list' && (
+        {/* Status Filter (List view, or show clear chip in Board view if active) */}
+        {viewMode === 'list' ? (
           <select
             value={statusFilter}
             onChange={e => onStatusChange?.(e.target.value)}
@@ -86,6 +86,16 @@ export const TaskFilters = ({
             <option value="DONE">Done</option>
             <option value="CANCELLED">Cancelled</option>
           </select>
+        ) : (
+          statusFilter !== 'ALL' && (
+            <button
+              type="button"
+              onClick={() => onStatusChange?.('ALL')}
+              className="px-2.5 py-1.5 text-xs rounded-lg bg-accent/15 border border-accent/40 text-accent-light hover:bg-accent/25 transition-colors"
+            >
+              Status: {statusFilter} ×
+            </button>
+          )
         )}
       </div>
 
@@ -97,11 +107,12 @@ export const TaskFilters = ({
             aria-hidden="true"
           />
           <input
-            type="text"
+            type="search"
             value={searchQuery}
             onChange={e => onSearchChange?.(e.target.value)}
-            placeholder="Search loaded tasks..."
-            aria-label="Search within loaded tasks"
+            maxLength={200}
+            placeholder="Search project tasks..."
+            aria-label="Search project tasks"
             className="w-full pl-8 pr-3 py-1.5 text-xs bg-surface border border-border-subtle rounded-lg text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent"
           />
         </div>

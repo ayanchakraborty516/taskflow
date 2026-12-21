@@ -5,17 +5,38 @@
 
 -- 1. Restricted Application Runtime Role (Least Privilege)
 -- This role has NO superuser, NO bypassrls, and NO DDL privileges.
+-- Supply the runtime password via psql variable from your secrets manager:
+--   psql "$DIRECT_DATABASE_URL" -v app_password="$TASKFLOW_APP_PASSWORD" -f server/prisma/rls.sql
+\if :{?app_password}
+\else
+  \echo 'ERROR: Missing required psql variable app_password. Pass -v app_password=... from your secrets manager.'
+  \quit 1
+\endif
+
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'taskflow_app') THEN
-    CREATE ROLE taskflow_app WITH LOGIN PASSWORD 'synthetic_taskflow_app_local_pwd';
+    CREATE ROLE taskflow_app WITH
+      NOLOGIN
+      NOSUPERUSER
+      NOCREATEDB
+      NOCREATEROLE
+      NOBYPASSRLS
+      NOREPLICATION;
   END IF;
 END $$;
 
--- Grant minimal permissions to runtime role
+ALTER ROLE taskflow_app WITH LOGIN PASSWORD :'app_password';
+
+-- Grant minimal permissions to runtime role (mirrors scripts/db/01-provision-roles.sql)
 GRANT USAGE ON SCHEMA public TO taskflow_app;
+REVOKE CREATE ON SCHEMA public FROM taskflow_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO taskflow_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO taskflow_app;
+REVOKE TRUNCATE ON ALL TABLES IN SCHEMA public FROM taskflow_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE taskflow_migrator IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO taskflow_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE taskflow_migrator IN SCHEMA public
+  REVOKE TRUNCATE ON TABLES FROM taskflow_app;
 
 -- 2. Enable Row-Level Security on Tenant-Scoped Tables
 ALTER TABLE projects ENABLE ROW LEVEL SECURITY;

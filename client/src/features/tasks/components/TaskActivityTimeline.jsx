@@ -2,7 +2,11 @@ import React from 'react';
 import { Clock } from 'lucide-react';
 import { formatActivityEvent } from '../utils/taskFormatting.js';
 
-export const TaskActivityTimeline = ({ activities = [], isLoading = false }) => {
+export const TaskActivityTimeline = ({
+  activities = [],
+  isLoading = false,
+  usersMap = {},
+}) => {
   if (isLoading) {
     return (
       <div className="space-y-3 animate-pulse py-2">
@@ -27,7 +31,7 @@ export const TaskActivityTimeline = ({ activities = [], isLoading = false }) => 
   return (
     <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
       {activities.map(activity => {
-        const text = formatActivityEvent(activity);
+        const text = formatActivityEvent(activity, usersMap);
         const formattedDate = activity.createdAt
           ? new Date(activity.createdAt).toLocaleDateString(undefined, {
               month: 'short',

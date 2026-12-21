@@ -1,5 +1,35 @@
 import env from '../../config/env.js';
 import logger from '../../config/logger.js';
+import { parseAllowedOrigins } from '../../config/cors.js';
+
+/**
+ * Escapes untrusted text before interpolating into HTML email templates.
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+export const escapeHtml = value => {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
+
+/**
+ * Resolves the canonical frontend base URL (prefers APP_BASE_URL, else first allowed origin).
+ *
+ * @returns {string}
+ */
+export const getClientBaseUrl = () => {
+  if (env.APP_BASE_URL && env.APP_BASE_URL.trim()) {
+    return env.APP_BASE_URL.trim().replace(/\/+$/, '');
+  }
+  const origins = parseAllowedOrigins(env.CLIENT_ORIGIN);
+  return (origins[0] || 'http://localhost:5173').replace(/\/+$/, '');
+};
 
 /**
  * Mask an email address for privacy-safe logging.
@@ -28,8 +58,8 @@ export const maskEmail = email => {
  * @returns {string}
  */
 export const buildResetPasswordUrl = rawToken => {
-  const origin = (env.CLIENT_ORIGIN || 'http://localhost:5173').replace(/\/+$/, '');
-  return `${origin}/reset-password#token=${rawToken}`;
+  const origin = getClientBaseUrl();
+  return `${origin}/reset-password#token=${encodeURIComponent(rawToken)}`;
 };
 
 /**
@@ -41,8 +71,8 @@ export const buildResetPasswordUrl = rawToken => {
  * @returns {string}
  */
 export const buildInvitationUrl = rawToken => {
-  const origin = (env.CLIENT_ORIGIN || 'http://localhost:5173').replace(/\/+$/, '');
-  return `${origin}/invitations#token=${rawToken}`;
+  const origin = getClientBaseUrl();
+  return `${origin}/invitations#token=${encodeURIComponent(rawToken)}`;
 };
 
 /**
@@ -78,6 +108,59 @@ export class MockEmailProvider {
 }
 
 /**
+ * Transactional email provider using Resend's HTTP API via native fetch (zero dependencies).
+ */
+export class ResendEmailProvider {
+  constructor({
+    apiKey = env.RESEND_API_KEY,
+    from = env.EMAIL_FROM,
+    timeoutMs = 10000,
+  } = {}) {
+    this.apiKey = apiKey;
+    this.from = from;
+    this.timeoutMs = timeoutMs;
+  }
+
+  async sendMail({ to, subject, text, html }) {
+    if (!this.apiKey || !this.from) {
+      throw new Error(
+        'PRODUCTION_EMAIL_PROVIDER_NOT_CONFIGURED: RESEND_API_KEY and EMAIL_FROM are required.'
+      );
+    }
+
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: this.from,
+        to: [to],
+        subject,
+        text,
+        html,
+      }),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+
+    if (!response.ok) {
+      const status = response.status;
+      throw new Error(`EMAIL_DELIVERY_FAILED: Provider returned HTTP ${status}`);
+    }
+
+    const data = await response.json();
+    return { messageId: data?.id || 'resend-ok' };
+  }
+
+  getSentEmails() {
+    return [];
+  }
+
+  clearSentEmails() {}
+}
+
+/**
  * Production Email Provider Stub.
  * Enforces fail-closed behavior until transactional SMTP / API transport is provisioned.
  */
@@ -102,6 +185,8 @@ export class EmailService {
   constructor(provider = null) {
     if (provider) {
       this.provider = provider;
+    } else if (env.EMAIL_PROVIDER === 'resend' && env.RESEND_API_KEY && env.EMAIL_FROM) {
+      this.provider = new ResendEmailProvider();
     } else if (env.NODE_ENV === 'production') {
       this.provider = new ProductionEmailProvider();
     } else {
@@ -123,6 +208,7 @@ export class EmailService {
     }
 
     const resetLink = buildResetPasswordUrl(rawToken);
+    const safeResetLink = escapeHtml(resetLink);
     const maskedRecipient = maskEmail(to);
 
     logger.info(
@@ -134,7 +220,7 @@ export class EmailService {
       to,
       subject: 'Reset your TaskFlow password',
       text: `You requested a password reset for your TaskFlow account. Use the following link to reset your password within 15 minutes:\n\n${resetLink}\n\nIf you did not request this, you can safely ignore this email.`,
-      html: `<p>You requested a password reset for your TaskFlow account.</p><p><a href="${resetLink}">Click here to reset your password</a></p><p>This link is valid for 15 minutes. If you did not request this, you can safely ignore this email.</p>`,
+      html: `<p>You requested a password reset for your TaskFlow account.</p><p><a href="${safeResetLink}">Click here to reset your password</a></p><p>This link is valid for 15 minutes. If you did not request this, you can safely ignore this email.</p>`,
       metadata: {
         type: 'PASSWORD_RESET',
         rawToken,
@@ -157,6 +243,10 @@ export class EmailService {
     }
 
     const inviteLink = buildInvitationUrl(rawToken);
+    const safeInviteLink = escapeHtml(inviteLink);
+    const safeInviterName = escapeHtml(inviterName);
+    const safeWorkspaceName = escapeHtml(workspaceName);
+    const safeRole = escapeHtml(role);
     const maskedRecipient = maskEmail(to);
 
     logger.info(
@@ -168,7 +258,7 @@ export class EmailService {
       to,
       subject: `You've been invited to join ${workspaceName} on TaskFlow`,
       text: `You have been invited by ${inviterName} to join the workspace "${workspaceName}" as a ${role}.\n\nAccept your invitation here:\n${inviteLink}\n\nThis invitation expires in 7 days. If you do not have an account, please register with this email address to accept.`,
-      html: `<p>You have been invited by <strong>${inviterName}</strong> to join the workspace <strong>${workspaceName}</strong> as a <strong>${role}</strong>.</p><p><a href="${inviteLink}">Click here to accept your invitation</a></p><p>This invitation expires in 7 days.</p>`,
+      html: `<p>You have been invited by <strong>${safeInviterName}</strong> to join the workspace <strong>${safeWorkspaceName}</strong> as a <strong>${safeRole}</strong>.</p><p><a href="${safeInviteLink}">Click here to accept your invitation</a></p><p>This invitation expires in 7 days.</p>`,
       metadata: {
         type: 'WORKSPACE_INVITATION',
         rawToken,

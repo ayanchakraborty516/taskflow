@@ -65,3 +65,9 @@ Account-based rate limiters (such as `forgotPasswordAccountLimiter`) hash the no
 
 - **Entropy Requirement**: Production environments enforce a minimum 32-byte (256-bit) cryptographic secret for `RATE_LIMIT_SECRET`.
 - **Rainbow Table Defense**: Prevents attackers or log readers from precomputing SHA-256 rainbow tables to deanonymize target accounts from rate limit keys.
+
+## 6. Multiple browser tabs
+
+Tabs share the HttpOnly refresh cookie and keep their own access tokens in memory. The API client takes the browser's Web Lock once per refresh or synchronization. A successful refresh consumes a session row and creates a successor in the same family.
+
+A protected request or socket handshake using a consumed session receives `SESSION_ROTATED`. The tab can call `POST /api/v1/auth/sync` with its signed, unexpired bearer token, the current cookie, and the usual origin and CSRF checks. The server verifies the active account, family, and successor together. The replacement JWT keeps the original expiry. Synchronization leaves the cookie and session rows unchanged. Normal expiry still triggers refresh, and logout or replay revocation invalidates the family.

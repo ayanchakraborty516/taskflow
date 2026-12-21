@@ -15,6 +15,20 @@ export const useTask = (projectId, taskId, options = {}) => {
   const operationEpoch = useRef(0);
   const activeAbortController = useRef(null);
 
+  // HTTP responses and room events can arrive in either order. Both use the
+  // same UTC timestamp from the task DTO.
+  const applyTaskUpdate = useCallback(
+    updated => {
+      if (updated?.id !== taskId) return;
+      setTask(previous => {
+        if (previous?.id !== updated.id) return updated;
+        if (previous.updatedAt > updated.updatedAt) return previous;
+        return { ...previous, ...updated };
+      });
+    },
+    [taskId]
+  );
+
   const loadTask = useCallback(async () => {
     if (!workspaceId || !projectId || !taskId) {
       setTask(null);
@@ -40,10 +54,10 @@ export const useTask = (projectId, taskId, options = {}) => {
       });
 
       if (currentEpoch !== operationEpoch.current) return;
-      setTask(fetched);
+      applyTaskUpdate(fetched);
     } catch (err) {
       if (currentEpoch !== operationEpoch.current) return;
-      if (err.name === 'AbortError') return;
+      if (err?.isAborted || err?.name === 'AbortError') return;
 
       const apiErr = ApiError.fromError(err);
       setError(apiErr);
@@ -59,7 +73,7 @@ export const useTask = (projectId, taskId, options = {}) => {
         }
       }
     }
-  }, [workspaceId, projectId, taskId]);
+  }, [workspaceId, projectId, taskId, applyTaskUpdate]);
 
   useEffect(() => {
     loadTask();
@@ -79,10 +93,10 @@ export const useTask = (projectId, taskId, options = {}) => {
         throw new Error('Workspace, Project, and Task IDs are required.');
       }
       const updated = await taskApi.updateTask(workspaceId, projectId, taskId, payload);
-      setTask(prev => (prev ? { ...prev, ...updated } : updated));
+      applyTaskUpdate(updated);
       return updated;
     },
-    [workspaceId, projectId, taskId]
+    [workspaceId, projectId, taskId, applyTaskUpdate]
   );
 
   return {
@@ -90,6 +104,7 @@ export const useTask = (projectId, taskId, options = {}) => {
     isLoading,
     error,
     isNotFound,
+    applyTaskUpdate,
     updateTask,
     refresh: loadTask,
   };

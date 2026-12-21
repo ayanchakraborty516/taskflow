@@ -176,7 +176,10 @@ export const assertCanUpdateTask = ({
     throw AppError.notFound('Project not found.', 'PROJECT_NOT_FOUND');
   }
 
-  if (projectMemberRole === ProjectMemberRoles.VIEWER) {
+  const isWsAdmin =
+    workspaceRole === WorkspaceRoles.OWNER || workspaceRole === WorkspaceRoles.ADMIN;
+
+  if (!isWsAdmin && projectMemberRole === ProjectMemberRoles.VIEWER) {
     throw AppError.forbidden('Viewers cannot modify tasks.', 'INSUFFICIENT_PERMISSIONS');
   }
 
@@ -303,7 +306,9 @@ export const assertCanUpdateSubtask = ({
   if (!canViewTasks(workspaceRole, projectMemberRole)) {
     throw AppError.notFound('Project not found.', 'PROJECT_NOT_FOUND');
   }
-  if (projectMemberRole === ProjectMemberRoles.VIEWER) {
+  const isWsAdmin =
+    workspaceRole === WorkspaceRoles.OWNER || workspaceRole === WorkspaceRoles.ADMIN;
+  if (!isWsAdmin && projectMemberRole === ProjectMemberRoles.VIEWER) {
     throw AppError.forbidden(
       'Viewers cannot modify subtasks.',
       'INSUFFICIENT_PERMISSIONS'
@@ -535,6 +540,30 @@ export const assertCanReorderTask = (workspaceRole, projectMemberRole) => {
   }
 };
 
+/**
+ * Validates whether a caller can delete a task.
+ * Rules:
+ * - Workspace OWNER and ADMIN can delete tasks.
+ * - Project LEAD can delete tasks in their project.
+ * - Project CONTRIBUTOR and VIEWER cannot delete tasks (403 Forbidden).
+ * - Non-project workspace members receive 404 anti-enumeration.
+ */
+export const canDeleteTask = (workspaceRole, projectMemberRole) => {
+  return canManageTaskAssignees(workspaceRole, projectMemberRole);
+};
+
+export const assertCanDeleteTask = (workspaceRole, projectMemberRole) => {
+  if (!canViewTasks(workspaceRole, projectMemberRole)) {
+    throw AppError.notFound('Project not found.', 'PROJECT_NOT_FOUND');
+  }
+  if (!canDeleteTask(workspaceRole, projectMemberRole)) {
+    throw AppError.forbidden(
+      'You do not have permission to delete tasks. Project LEAD or Workspace Admin required.',
+      'INSUFFICIENT_PERMISSIONS'
+    );
+  }
+};
+
 export default {
   WorkspaceRoles,
   ProjectMemberRoles,
@@ -547,6 +576,8 @@ export default {
   canUpdateTaskStatus,
   canUpdateTaskDetails,
   assertCanUpdateTask,
+  canDeleteTask,
+  assertCanDeleteTask,
   canManageTaskAssignees,
   assertCanManageTaskAssignees,
   canCreateSubtask,

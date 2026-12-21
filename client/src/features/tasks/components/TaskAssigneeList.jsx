@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { UserPlus, UserX } from 'lucide-react';
+import { UserPlus, UserX, AlertCircle } from 'lucide-react';
 import Button from '../../../components/ui/Button.jsx';
 
 export const TaskAssigneeList = ({
@@ -12,8 +12,8 @@ export const TaskAssigneeList = ({
 }) => {
   const [selectedUserId, setSelectedUserId] = useState('');
   const [isAdding, setIsAdding] = useState(false);
+  const [error, setError] = useState(null);
 
-  // Filter project members who are not yet assigned to this task
   const assignedIds = new Set(assignees.map(a => a.userId));
   const eligibleCandidates = (projectMembers || []).filter(
     m => !assignedIds.has(m.userId)
@@ -22,16 +22,38 @@ export const TaskAssigneeList = ({
   const handleAssign = async () => {
     if (!selectedUserId) return;
     setIsAdding(true);
+    setError(null);
     try {
       await onAssignUser?.(selectedUserId);
       setSelectedUserId('');
+    } catch (err) {
+      setError(err?.message || 'Failed to assign member.');
     } finally {
       setIsAdding(false);
     }
   };
 
+  const handleUnassign = async userId => {
+    setError(null);
+    try {
+      await onUnassignUser?.(userId);
+    } catch (err) {
+      setError(err?.message || 'Failed to remove assignee.');
+    }
+  };
+
   return (
     <div className="space-y-3">
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-red-950/40 border border-red-800/50 text-red-300 text-[11px]"
+        >
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
+
       {/* Current Assignees */}
       <div className="flex flex-wrap items-center gap-2">
         {assignees.map(assignee => (
@@ -49,12 +71,12 @@ export const TaskAssigneeList = ({
             {canManage && isProjectActive && (
               <button
                 type="button"
-                onClick={() => onUnassignUser?.(assignee.userId)}
+                onClick={() => handleUnassign(assignee.userId)}
                 className="text-text-muted hover:text-red-400 p-0.5 rounded transition-colors"
                 title={`Remove ${assignee.displayName || 'user'}`}
                 aria-label={`Remove ${assignee.displayName || 'user'}`}
               >
-                <UserX className="w-3 h-3" />
+                <UserX className="w-3 h-3" aria-hidden="true" />
               </button>
             )}
           </div>

@@ -403,10 +403,9 @@ describe('Unit: Task Input Validation', () => {
   });
 
   describe('reorderTaskSchema', () => {
-    it('accepts empty object (optional fields)', () => {
-      const parsed = reorderTaskSchema.parse({});
-      expect(parsed.targetStatus).toBeUndefined();
-      expect(parsed.afterTaskId).toBeUndefined();
+    it('rejects empty object (requires targetStatus or afterTaskId)', () => {
+      const res = reorderTaskSchema.safeParse({});
+      expect(res.success).toBe(false);
     });
 
     it('accepts valid targetStatus and null afterTaskId (move to top of column)', () => {

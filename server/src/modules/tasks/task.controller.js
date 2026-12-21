@@ -1,4 +1,7 @@
 import taskService from './task.service.js';
+import notificationService from '../notifications/notification.service.js';
+import { emitProjectEvent } from '../../realtime/socket.js';
+import { getPrismaClient } from '../../database/prisma.js';
 
 /**
  * TaskFlow 2.0 — Task Controller
@@ -18,6 +21,8 @@ export const createTask = async (req, res, next) => {
       workspaceRole,
       data: req.body,
     });
+
+    emitProjectEvent(projectId, 'task:created', { task });
 
     res.status(201).json({
       success: true,
@@ -89,9 +94,34 @@ export const updateTask = async (req, res, next) => {
       data: req.body,
     });
 
+    emitProjectEvent(projectId, 'task:updated', { task });
+
     res.status(200).json({
       success: true,
       data: task,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const deleteTask = async (req, res, next) => {
+  try {
+    const { workspaceId, projectId, taskId } = req.params;
+    const userId = req.user.id;
+
+    const result = await taskService.deleteTask({
+      workspaceId,
+      projectId,
+      taskId,
+      userId,
+    });
+
+    emitProjectEvent(projectId, 'task:deleted', { taskId, key: result.key });
+
+    res.status(200).json({
+      success: true,
+      data: result,
     });
   } catch (err) {
     next(err);
@@ -137,6 +167,32 @@ export const assignTaskUser = async (req, res, next) => {
       targetUserId,
     });
 
+    emitProjectEvent(projectId, 'assignee:updated', {
+      taskId,
+      action: 'assigned',
+      assignee,
+    });
+
+    const prisma = getPrismaClient();
+    try {
+      const t = await prisma.task.findFirst({
+        where: { workspaceId, projectId, id: taskId },
+        select: { key: true, title: true },
+      });
+      if (t) {
+        await notificationService.createNotificationSafe({
+          recipientId: targetUserId,
+          actorId,
+          workspaceId,
+          type: 'TASK_ASSIGNED',
+          title: `You were assigned to ${t.key}: ${t.title}`,
+          payload: { workspaceId, projectId, taskId, taskKey: t.key },
+        });
+      }
+    } catch {
+      // Best-effort post-commit notification must not fail assignment
+    }
+
     res.status(201).json({
       success: true,
       data: assignee,
@@ -159,6 +215,12 @@ export const unassignTaskUser = async (req, res, next) => {
       actorId,
       workspaceRole,
       targetUserId,
+    });
+
+    emitProjectEvent(projectId, 'assignee:updated', {
+      taskId,
+      action: 'unassigned',
+      userId: targetUserId,
     });
 
     res.status(200).json({
@@ -208,6 +270,12 @@ export const createSubtask = async (req, res, next) => {
       data: req.body,
     });
 
+    emitProjectEvent(projectId, 'subtask:updated', {
+      taskId,
+      action: 'created',
+      subtask,
+    });
+
     res.status(201).json({
       success: true,
       data: subtask,
@@ -233,6 +301,12 @@ export const updateSubtask = async (req, res, next) => {
       data: req.body,
     });
 
+    emitProjectEvent(projectId, 'subtask:updated', {
+      taskId,
+      action: 'updated',
+      subtask,
+    });
+
     res.status(200).json({
       success: true,
       data: subtask,
@@ -255,6 +329,12 @@ export const deleteSubtask = async (req, res, next) => {
       subtaskId,
       userId,
       workspaceRole,
+    });
+
+    emitProjectEvent(projectId, 'subtask:updated', {
+      taskId,
+      action: 'deleted',
+      subtaskId,
     });
 
     res.status(200).json({
@@ -305,6 +385,44 @@ export const createComment = async (req, res, next) => {
       data: req.body,
     });
 
+    emitProjectEvent(projectId, 'comment:updated', {
+      taskId,
+      action: 'created',
+      comment,
+    });
+
+    const prisma = getPrismaClient();
+    try {
+      const t = await prisma.task.findFirst({
+        where: { workspaceId, projectId, id: taskId },
+        select: {
+          key: true,
+          title: true,
+          reporterId: true,
+          assignees: { select: { userId: true } },
+        },
+      });
+      if (t) {
+        const recipients = [t.reporterId, ...t.assignees.map(a => a.userId)];
+        await notificationService.notifyManySafe({
+          recipientIds: recipients,
+          actorId: userId,
+          workspaceId,
+          type: 'TASK_COMMENT',
+          title: `New comment on ${t.key}: ${t.title}`,
+          payload: {
+            workspaceId,
+            projectId,
+            taskId,
+            taskKey: t.key,
+            commentId: comment.id,
+          },
+        });
+      }
+    } catch {
+      // Best-effort post-commit notification must not fail comment creation
+    }
+
     res.status(201).json({
       success: true,
       data: comment,
@@ -330,6 +448,12 @@ export const updateComment = async (req, res, next) => {
       data: req.body,
     });
 
+    emitProjectEvent(projectId, 'comment:updated', {
+      taskId,
+      action: 'updated',
+      comment,
+    });
+
     res.status(200).json({
       success: true,
       data: comment,
@@ -352,6 +476,12 @@ export const deleteComment = async (req, res, next) => {
       commentId,
       userId,
       workspaceRole,
+    });
+
+    emitProjectEvent(projectId, 'comment:updated', {
+      taskId,
+      action: 'deleted',
+      commentId,
     });
 
     res.status(200).json({
@@ -402,6 +532,8 @@ export const reorderTask = async (req, res, next) => {
       data: req.body,
     });
 
+    emitProjectEvent(projectId, 'task:reordered', { task });
+
     res.status(200).json({
       success: true,
       data: task,
@@ -416,6 +548,7 @@ export default {
   listTasks,
   getTask,
   updateTask,
+  deleteTask,
   listTaskAssignees,
   assignTaskUser,
   unassignTaskUser,

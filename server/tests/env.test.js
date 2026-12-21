@@ -40,22 +40,108 @@ describe('Environment Configuration Validation Tests', () => {
       NODE_ENV: 'production',
       PORT: '8080',
       DATABASE_URL: 'postgresql://dbuser:secret@postgres.internal:5432/tf2?schema=public',
+      DIRECT_DATABASE_URL:
+        'postgresql://dbuser:secret@postgres-direct.internal:5432/tf2?schema=public',
       CLIENT_ORIGIN: 'https://app.taskflow.dev',
       LOG_LEVEL: 'warn',
       JWT_ACCESS_SECRET: validProdSecret,
       JWT_KEY_ID: 'tf-prod-v1',
       RATE_LIMIT_SECRET: validProdSecret,
+      COOKIE_TOPOLOGY: 'cross-site',
+      EMAIL_PROVIDER: 'resend',
+      RESEND_API_KEY: 're_test_placeholder',
+      EMAIL_FROM: 'TaskFlow <no-reply@taskflow.dev>',
+      STORAGE_PROVIDER: 's3',
+      S3_BUCKET: 'taskflow-attachments',
+      S3_ENDPOINT: 'https://example.r2.cloudflarestorage.com',
+      S3_ACCESS_KEY_ID: 'test-access-key',
+      S3_SECRET_ACCESS_KEY: 'test-secret-key',
     });
 
     expect(validConfig.NODE_ENV).toBe('production');
     expect(validConfig.PORT).toBe(8080);
     expect(validConfig.DATABASE_URL).toContain('postgresql://dbuser:secret');
+    expect(validConfig.DIRECT_DATABASE_URL).toContain('postgres-direct.internal');
     expect(validConfig.CLIENT_ORIGIN).toBe('https://app.taskflow.dev');
     expect(validConfig.LOG_LEVEL).toBe('warn');
     expect(validConfig.JWT_ACCESS_SECRET).toBe(validProdSecret);
     expect(validConfig.JWT_KEY_ID).toBe('tf-prod-v1');
     expect(validConfig.RATE_LIMIT_SECRET).toBe(validProdSecret);
+    expect(validConfig.COOKIE_TOPOLOGY).toBe('cross-site');
+    expect(validConfig.EMAIL_PROVIDER).toBe('resend');
+    expect(validConfig.STORAGE_PROVIDER).toBe('s3');
     expect(validConfig.TRUST_PROXY).toBe('false');
+  });
+
+  it('4d3. Rejects missing email provider, mock email, incomplete Resend/S3 config, and invalid DIRECT_DATABASE_URL in production', () => {
+    const baseProd = {
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://dbuser:secret@postgres.internal:5432/tf2?schema=public',
+      CLIENT_ORIGIN: 'https://app.taskflow.dev',
+      JWT_ACCESS_SECRET: validProdSecret,
+      JWT_KEY_ID: 'tf-prod-v1',
+      RATE_LIMIT_SECRET: validProdSecret,
+      COOKIE_TOPOLOGY: 'cross-site',
+      EMAIL_PROVIDER: 'resend',
+      RESEND_API_KEY: 're_test_placeholder',
+      EMAIL_FROM: 'TaskFlow <no-reply@taskflow.dev>',
+    };
+
+    expect(() => validateEnv({ ...baseProd, EMAIL_PROVIDER: undefined })).toThrow(
+      /EMAIL_PROVIDER must be explicitly set to "resend"/
+    );
+    expect(() => validateEnv({ ...baseProd, EMAIL_PROVIDER: 'mock' })).toThrow(
+      /EMAIL_PROVIDER=mock is not permitted/
+    );
+    expect(() => validateEnv({ ...baseProd, RESEND_API_KEY: '' })).toThrow(
+      /RESEND_API_KEY and EMAIL_FROM are required/
+    );
+    expect(() => validateEnv({ ...baseProd, EMAIL_FROM: '   ' })).toThrow(
+      /RESEND_API_KEY and EMAIL_FROM are required/
+    );
+    expect(() =>
+      validateEnv({ ...baseProd, DIRECT_DATABASE_URL: 'mysql://bad-url' })
+    ).toThrow(/DIRECT_DATABASE_URL must be a valid PostgreSQL connection URL/);
+
+    expect(() => validateEnv({ ...baseProd, STORAGE_PROVIDER: 's3' })).toThrow(
+      /S3_BUCKET is required when STORAGE_PROVIDER=s3/
+    );
+    expect(() =>
+      validateEnv({
+        ...baseProd,
+        STORAGE_PROVIDER: 's3',
+        S3_BUCKET: 'bucket',
+        S3_ENDPOINT: 'http://insecure.example.com',
+        S3_ACCESS_KEY_ID: 'ak',
+        S3_SECRET_ACCESS_KEY: 'sk',
+      })
+    ).toThrow(/S3_ENDPOINT must use https:\/\//);
+  });
+
+  it('4d2. Rejects missing or local COOKIE_TOPOLOGY, missing DATABASE_URL, and non-HTTPS CLIENT_ORIGIN in production', () => {
+    const baseProd = {
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://dbuser:secret@postgres.internal:5432/tf2?schema=public',
+      CLIENT_ORIGIN: 'https://app.taskflow.dev',
+      JWT_ACCESS_SECRET: validProdSecret,
+      JWT_KEY_ID: 'tf-prod-v1',
+      RATE_LIMIT_SECRET: validProdSecret,
+    };
+
+    expect(() => validateEnv(baseProd)).toThrow(/COOKIE_TOPOLOGY/);
+    expect(() => validateEnv({ ...baseProd, COOKIE_TOPOLOGY: 'local' })).toThrow(
+      /COOKIE_TOPOLOGY/
+    );
+    expect(() =>
+      validateEnv({ ...baseProd, COOKIE_TOPOLOGY: 'same-site', DATABASE_URL: '' })
+    ).toThrow(/DATABASE_URL/);
+    expect(() =>
+      validateEnv({
+        ...baseProd,
+        COOKIE_TOPOLOGY: 'same-site',
+        CLIENT_ORIGIN: 'http://app.taskflow.dev',
+      })
+    ).toThrow(/CLIENT_ORIGIN/);
   });
 
   it('4e. Rejects weak or truncated JWT_ACCESS_SECRET with insufficient entropy', () => {

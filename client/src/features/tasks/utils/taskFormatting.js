@@ -76,10 +76,14 @@ export const formatDueDate = isoString => {
   try {
     const d = new Date(isoString);
     if (isNaN(d.getTime())) return null;
+    // Format midnight UTC timestamps in UTC so date-only inputs never shift by 1 day
+    const isUtcMidnight =
+      typeof isoString === 'string' && /T00:00:00(?:\.000)?Z$/.test(isoString);
     return d.toLocaleDateString(undefined, {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
+      ...(isUtcMidnight ? { timeZone: 'UTC' } : {}),
     });
   } catch {
     return null;
@@ -140,14 +144,26 @@ export const formatActivityEvent = (activity, usersMap = {}) => {
       return `${actorName} changed priority from ${fromLabel} to ${toLabel}`;
     }
     case 'UPDATED': {
-      if (metadata?.action === 'subtask_completed') {
+      if (
+        metadata?.action === 'subtask_completed' ||
+        (metadata?.action === 'SUBTASK_UPDATED' && metadata?.isCompleted !== undefined)
+      ) {
         return `${actorName} marked a subtask as ${metadata?.isCompleted ? 'completed' : 'incomplete'}`;
       }
-      if (metadata?.action === 'subtask_created') {
+      if (
+        metadata?.action === 'subtask_created' ||
+        metadata?.action === 'SUBTASK_CREATED'
+      ) {
         return `${actorName} added a subtask`;
       }
-      if (metadata?.action === 'subtask_deleted') {
+      if (
+        metadata?.action === 'subtask_deleted' ||
+        metadata?.action === 'SUBTASK_DELETED'
+      ) {
         return `${actorName} removed a subtask`;
+      }
+      if (metadata?.action === 'SUBTASK_UPDATED' && metadata?.titleChanged) {
+        return `${actorName} renamed a subtask`;
       }
       const fields = Array.isArray(metadata?.fields)
         ? metadata.fields.join(', ')
@@ -164,6 +180,14 @@ export const formatActivityEvent = (activity, usersMap = {}) => {
     }
     case 'COMMENTED':
       return `${actorName} commented on this task`;
+    case 'COMMENT_EDITED':
+      return `${actorName} edited a comment`;
+    case 'COMMENT_DELETED':
+      return `${actorName} deleted a comment`;
+    case 'ATTACHMENT_UPLOADED':
+      return `${actorName} uploaded attachment ${metadata?.fileName || ''}`.trim();
+    case 'ATTACHMENT_DELETED':
+      return `${actorName} removed attachment ${metadata?.fileName || ''}`.trim();
     default:
       return `${actorName} modified the task`;
   }

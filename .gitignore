@@ -64,7 +64,7 @@ desktop.ini
 *.sln
 *.sw?
 
-# Testing, coverage & Playwright artifacts
+# Playwright, coverage & local uploads
 coverage/
 .nyc_output/
 playwright-report/
@@ -72,6 +72,7 @@ test-results/
 blob-report/
 playwright/.cache/
 e2e/screenshots/
+uploads/
 
 # Prisma
 generated/

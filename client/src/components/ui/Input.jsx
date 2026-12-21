@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 
 export const Input = React.forwardRef(
   (
@@ -14,13 +14,19 @@ export const Input = React.forwardRef(
       className = '',
       required = false,
       disabled = false,
+      'aria-describedby': ariaDescribedBy,
       ...props
     },
     ref
   ) => {
-    const inputId = id || name || `input-${Math.random().toString(36).substring(2, 9)}`;
+    const reactId = useId();
+    const inputId = id || name || `input-${reactId}`;
     const errorId = error ? `${inputId}-error` : undefined;
     const hintId = hint ? `${inputId}-hint` : undefined;
+    const describedBy =
+      [error ? errorId : hint ? hintId : null, ariaDescribedBy]
+        .filter(Boolean)
+        .join(' ') || undefined;
 
     return (
       <div className="w-full flex flex-col gap-1.5">
@@ -57,7 +63,7 @@ export const Input = React.forwardRef(
             disabled={disabled}
             required={required}
             aria-invalid={!!error}
-            aria-describedby={error ? errorId : hint ? hintId : undefined}
+            aria-describedby={describedBy}
             className={`w-full bg-surface-elevated text-text-primary text-sm rounded-lg border transition-colors duration-150 py-2 px-3 placeholder:text-text-muted/60 focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed ${
               Icon ? 'pl-9' : ''
             } ${rightElement ? 'pr-10' : ''} ${

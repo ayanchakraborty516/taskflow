@@ -1,4 +1,5 @@
 import AppError from '../../utils/AppError.js';
+import { evictUserFromProjectRoom } from '../../realtime/socket.js';
 import { executeTransaction } from '../../database/transaction.js';
 import { getPrismaClient } from '../../database/prisma.js';
 import projectRepository from './project.repository.js';
@@ -185,7 +186,7 @@ export class ProjectService {
 
     return toProjectDTO(project, {
       currentUserRole: projectMember?.role || null,
-      memberCount: project._count?.members || 1,
+      memberCount: project._count?.members ?? 0,
     });
   }
 
@@ -195,7 +196,12 @@ export class ProjectService {
    */
   async updateProjectMetadata({ workspaceId, projectId, userId, updateData }) {
     return executeTransaction(async tx => {
-      // 1. Lock project row first
+      // 0. Acquire parent workspace FK share lock (canonical hierarchy: workspaces -> projects -> workspace_members -> project_members)
+      await tx.$queryRaw`
+        SELECT id FROM "workspaces" WHERE id = ${workspaceId}::uuid FOR KEY SHARE
+      `;
+
+      // 1. Lock project row
       const projectRows = await tx.$queryRaw`
         SELECT id, "workspace_id" AS "workspaceId", name, key, description, status, "created_at" AS "createdAt", "updated_at" AS "updatedAt"
         FROM "projects"
@@ -209,15 +215,7 @@ export class ProjectService {
 
       const project = projectRows[0];
 
-      // 2. Reject mutation if project is archived
-      if (project.status === 'ARCHIVED') {
-        throw AppError.badRequest(
-          'Cannot update an archived project.',
-          'PROJECT_ARCHIVED'
-        );
-      }
-
-      // 3. Revalidate actor's workspace membership under lock
+      // 2. Revalidate actor's workspace membership under lock
       const memberRows = await tx.$queryRaw`
         SELECT role FROM "workspace_members"
         WHERE "workspace_id" = ${workspaceId}::uuid AND "user_id" = ${userId}::uuid
@@ -230,7 +228,7 @@ export class ProjectService {
 
       const currentWorkspaceRole = memberRows[0].role;
 
-      // 4. Check actor project role
+      // 3. Check actor project role BEFORE lifecycle state (anti-enumeration)
       const projectMember = await this.repo.findMember(projectId, userId, tx);
       const projectMemberRole = projectMember?.role || null;
 
@@ -244,6 +242,20 @@ export class ProjectService {
         throw AppError.forbidden(
           'You do not have permission to update project metadata. Project LEAD or Workspace Admin required.',
           'INSUFFICIENT_PERMISSIONS'
+        );
+      }
+
+      // 4. Reject mutation if project is archived or completed
+      if (project.status === 'ARCHIVED') {
+        throw AppError.badRequest(
+          'Cannot update an archived project.',
+          'PROJECT_ARCHIVED'
+        );
+      }
+      if (project.status === 'COMPLETED') {
+        throw AppError.badRequest(
+          'Cannot update a completed project. Reopen it to ACTIVE first.',
+          'PROJECT_COMPLETED'
         );
       }
 
@@ -323,6 +335,11 @@ export class ProjectService {
     role = 'CONTRIBUTOR',
   }) {
     return executeTransaction(async tx => {
+      // 0. Canonical workspace FK share lock
+      await tx.$queryRaw`
+        SELECT id FROM "workspaces" WHERE id = ${workspaceId}::uuid FOR KEY SHARE
+      `;
+
       // 1. Lock project row
       const projectRows = await tx.$queryRaw`
         SELECT id, "workspace_id" AS "workspaceId", status
@@ -336,15 +353,9 @@ export class ProjectService {
       }
 
       const project = projectRows[0];
-      if (project.status === 'ARCHIVED') {
-        throw AppError.badRequest(
-          'Cannot add members to an archived project.',
-          'PROJECT_ARCHIVED'
-        );
-      }
 
       // 2. Lock workspace memberships in deterministic order (ORDER BY user_id ASC)
-      const sortedUserIds = [actorId, targetUserId].sort();
+      const sortedUserIds = [...new Set([actorId, targetUserId])].sort();
       const wsMemberRows = await tx.$queryRaw`
         SELECT "user_id" AS "userId", role
         FROM "workspace_members"
@@ -359,13 +370,7 @@ export class ProjectService {
         throw AppError.notFound('Workspace not found.', 'WORKSPACE_NOT_FOUND');
       }
 
-      if (!wsMemberMap.has(targetUserId)) {
-        throw AppError.notFound(
-          'Target user must be an active member of this workspace.',
-          'MEMBER_NOT_FOUND'
-        );
-      }
-
+      // 3. Verify actor project authorization BEFORE lifecycle/target checks (anti-enumeration)
       const actorWsRole = wsMemberMap.get(actorId);
       const actorProjMember = await this.repo.findMember(projectId, actorId, tx);
       const isWsAdmin = ['OWNER', 'ADMIN'].includes(actorWsRole);
@@ -381,11 +386,32 @@ export class ProjectService {
         );
       }
 
-      // 3. Verify target user is active in users table
+      if (project.status === 'ARCHIVED') {
+        throw AppError.badRequest(
+          'Cannot add members to an archived project.',
+          'PROJECT_ARCHIVED'
+        );
+      }
+      if (project.status === 'COMPLETED') {
+        throw AppError.badRequest(
+          'Cannot add members to a completed project. Reopen it to ACTIVE first.',
+          'PROJECT_COMPLETED'
+        );
+      }
+
+      if (!wsMemberMap.has(targetUserId)) {
+        throw AppError.notFound(
+          'Target user must be an active member of this workspace.',
+          'MEMBER_NOT_FOUND'
+        );
+      }
+
+      // 4. Verify target user is active in users table (FOR SHARE avoids deactivation TOCTOU)
       const targetUserRows = await tx.$queryRaw`
         SELECT id, "is_active" AS "isActive"
         FROM "users"
         WHERE id = ${targetUserId}::uuid
+        FOR SHARE
       `;
 
       if (!targetUserRows || targetUserRows.length === 0 || !targetUserRows[0].isActive) {
@@ -435,6 +461,11 @@ export class ProjectService {
     role: newRole,
   }) {
     return executeTransaction(async tx => {
+      // 0. Canonical workspace FK share lock
+      await tx.$queryRaw`
+        SELECT id FROM "workspaces" WHERE id = ${workspaceId}::uuid FOR KEY SHARE
+      `;
+
       // 1. Lock project row
       const projectRows = await tx.$queryRaw`
         SELECT id, "workspace_id" AS "workspaceId", status
@@ -448,15 +479,9 @@ export class ProjectService {
       }
 
       const project = projectRows[0];
-      if (project.status === 'ARCHIVED') {
-        throw AppError.badRequest(
-          'Cannot change member roles in an archived project.',
-          'PROJECT_ARCHIVED'
-        );
-      }
 
       // 2. Lock workspace memberships in deterministic order (ORDER BY user_id ASC)
-      const sortedUserIds = [actorId, targetUserId].sort();
+      const sortedUserIds = [...new Set([actorId, targetUserId])].sort();
       const wsMemberRows = await tx.$queryRaw`
         SELECT "user_id" AS "userId", role
         FROM "workspace_members"
@@ -471,13 +496,7 @@ export class ProjectService {
         throw AppError.notFound('Workspace not found.', 'WORKSPACE_NOT_FOUND');
       }
 
-      if (!wsMemberMap.has(targetUserId)) {
-        throw AppError.notFound(
-          'Target user is not a member of this workspace.',
-          'MEMBER_NOT_FOUND'
-        );
-      }
-
+      // 3. Verify actor authorization BEFORE lifecycle/target checks (anti-enumeration)
       const actorWsRole = wsMemberMap.get(actorId);
       const actorProjMember = await this.repo.findMember(projectId, actorId, tx);
       const isWsAdmin = ['OWNER', 'ADMIN'].includes(actorWsRole);
@@ -489,6 +508,34 @@ export class ProjectService {
         }
         throw AppError.forbidden(
           'You do not have permission to manage roles in this project. Project LEAD or Workspace Admin required.',
+          'INSUFFICIENT_PERMISSIONS'
+        );
+      }
+
+      if (project.status === 'ARCHIVED') {
+        throw AppError.badRequest(
+          'Cannot change member roles in an archived project.',
+          'PROJECT_ARCHIVED'
+        );
+      }
+      if (project.status === 'COMPLETED') {
+        throw AppError.badRequest(
+          'Cannot change member roles in a completed project. Reopen it to ACTIVE first.',
+          'PROJECT_COMPLETED'
+        );
+      }
+
+      if (!wsMemberMap.has(targetUserId)) {
+        throw AppError.notFound(
+          'Target user is not a member of this workspace.',
+          'MEMBER_NOT_FOUND'
+        );
+      }
+
+      // Prevent non-OWNER actors from demoting a Workspace OWNER
+      if (actorWsRole !== 'OWNER' && wsMemberMap.get(targetUserId) === 'OWNER') {
+        throw AppError.forbidden(
+          'Only a workspace OWNER can change the workspace owner project role.',
           'INSUFFICIENT_PERMISSIONS'
         );
       }
@@ -524,7 +571,12 @@ export class ProjectService {
    * Lock order: projects -> workspace_members -> project_members -> task_assignees.
    */
   async removeProjectMember({ workspaceId, projectId, actorId, targetUserId }) {
-    return executeTransaction(async tx => {
+    const result = await executeTransaction(async tx => {
+      // 0. Canonical workspace FK share lock
+      await tx.$queryRaw`
+        SELECT id FROM "workspaces" WHERE id = ${workspaceId}::uuid FOR KEY SHARE
+      `;
+
       // 1. Lock project row
       const projectRows = await tx.$queryRaw`
         SELECT id, "workspace_id" AS "workspaceId", status
@@ -538,15 +590,9 @@ export class ProjectService {
       }
 
       const project = projectRows[0];
-      if (project.status === 'ARCHIVED') {
-        throw AppError.badRequest(
-          'Cannot remove members from an archived project.',
-          'PROJECT_ARCHIVED'
-        );
-      }
 
       // 2. Lock workspace memberships in deterministic order (ORDER BY user_id ASC)
-      const sortedUserIds = [actorId, targetUserId].sort();
+      const sortedUserIds = [...new Set([actorId, targetUserId])].sort();
       const wsMemberRows = await tx.$queryRaw`
         SELECT "user_id" AS "userId", role
         FROM "workspace_members"
@@ -576,6 +622,27 @@ export class ProjectService {
         );
       }
 
+      if (project.status === 'ARCHIVED') {
+        throw AppError.badRequest(
+          'Cannot remove members from an archived project.',
+          'PROJECT_ARCHIVED'
+        );
+      }
+      if (project.status === 'COMPLETED') {
+        throw AppError.badRequest(
+          'Cannot remove members from a completed project. Reopen it to ACTIVE first.',
+          'PROJECT_COMPLETED'
+        );
+      }
+
+      // Prevent non-OWNER actors from removing a Workspace OWNER
+      if (actorWsRole !== 'OWNER' && wsMemberMap.get(targetUserId) === 'OWNER') {
+        throw AppError.forbidden(
+          'Only a workspace OWNER can remove the workspace owner from a project.',
+          'INSUFFICIENT_PERMISSIONS'
+        );
+      }
+
       // 3. Lock and verify target is a member of the project
       const targetProjMemberRows = await tx.$queryRaw`
         SELECT id, role
@@ -601,6 +668,9 @@ export class ProjectService {
 
       return { removedUserId: targetUserId };
     });
+
+    evictUserFromProjectRoom(targetUserId, projectId);
+    return result;
   }
 
   /**
@@ -609,7 +679,12 @@ export class ProjectService {
    * Under Policy B, if the last LEAD leaves, the project remains recoverable by workspace OWNER/ADMIN.
    */
   async leaveProject({ workspaceId, projectId, userId }) {
-    return executeTransaction(async tx => {
+    const result = await executeTransaction(async tx => {
+      // 0. Canonical workspace FK share lock
+      await tx.$queryRaw`
+        SELECT id FROM "workspaces" WHERE id = ${workspaceId}::uuid FOR KEY SHARE
+      `;
+
       // 1. Lock project row
       const projectRows = await tx.$queryRaw`
         SELECT id, "workspace_id" AS "workspaceId", status
@@ -623,12 +698,6 @@ export class ProjectService {
       }
 
       const project = projectRows[0];
-      if (project.status === 'ARCHIVED') {
-        throw AppError.badRequest(
-          'Cannot leave an archived project.',
-          'PROJECT_ARCHIVED'
-        );
-      }
 
       // 2. Lock caller's workspace membership row
       const wsRows = await tx.$queryRaw`
@@ -641,7 +710,7 @@ export class ProjectService {
         throw AppError.notFound('Workspace not found.', 'WORKSPACE_NOT_FOUND');
       }
 
-      // 3. Lock caller's project membership row
+      // 3. Lock caller's project membership row BEFORE lifecycle check (anti-enumeration)
       const memberRows = await tx.$queryRaw`
         SELECT id, role
         FROM "project_members"
@@ -656,11 +725,27 @@ export class ProjectService {
         );
       }
 
+      if (project.status === 'ARCHIVED') {
+        throw AppError.badRequest(
+          'Cannot leave an archived project.',
+          'PROJECT_ARCHIVED'
+        );
+      }
+      if (project.status === 'COMPLETED') {
+        throw AppError.badRequest(
+          'Cannot leave a completed project. Reopen it to ACTIVE first.',
+          'PROJECT_COMPLETED'
+        );
+      }
+
       // 4. Remove membership and clean up task assignments
       await this.repo.removeMemberAndAssignments(workspaceId, projectId, userId, tx);
 
       return { message: 'Successfully left the project' };
     });
+
+    evictUserFromProjectRoom(userId, projectId);
+    return result;
   }
 
   /**
@@ -669,9 +754,24 @@ export class ProjectService {
    */
   async updateProjectStatus({ workspaceId, projectId, actorId, newStatus }) {
     return executeTransaction(async tx => {
-      // 1. Lock project row
+      // 0. Canonical workspace FK share lock
+      await tx.$queryRaw`
+        SELECT id FROM "workspaces" WHERE id = ${workspaceId}::uuid FOR KEY SHARE
+      `;
+
+      // 1. Lock project row with FULL columns so idempotent return produces a complete DTO
       const projectRows = await tx.$queryRaw`
-        SELECT id, "workspace_id" AS "workspaceId", status
+        SELECT
+          id,
+          "workspace_id" AS "workspaceId",
+          name,
+          key,
+          description,
+          status,
+          "creator_id" AS "creatorId",
+          "task_sequence" AS "taskSequence",
+          "created_at" AS "createdAt",
+          "updated_at" AS "updatedAt"
         FROM "projects"
         WHERE "workspace_id" = ${workspaceId}::uuid AND id = ${projectId}::uuid
         FOR UPDATE

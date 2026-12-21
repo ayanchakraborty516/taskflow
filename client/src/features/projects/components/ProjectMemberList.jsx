@@ -90,7 +90,13 @@ export const ProjectMemberList = ({
               variant="outline"
               size="sm"
               icon={ShieldCheck}
-              onClick={() => setIsAddOpen(true)}
+              onClick={() => {
+                if (members.length > 0) {
+                  setSelectedMemberForRole(members[0]);
+                } else {
+                  setIsAddOpen(true);
+                }
+              }}
               className="border-amber-700/60 text-amber-300 hover:bg-amber-900/30 shrink-0"
             >
               Appoint Lead

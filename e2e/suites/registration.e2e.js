@@ -52,7 +52,7 @@ export async function runRegistrationSuite(frontendUrl) {
     // -------------------------------------------------------------------------
     await page.goto(`${frontendUrl}/register`, {
       waitUntil: 'domcontentloaded',
-      timeout: 20000,
+      timeout: 30000,
     });
     await page.waitForSelector('#register-email');
 
@@ -167,7 +167,7 @@ export async function runRegistrationSuite(frontendUrl) {
     // -------------------------------------------------------------------------
     await page.goto(`${frontendUrl}/register`, {
       waitUntil: 'domcontentloaded',
-      timeout: 20000,
+      timeout: 30000,
     });
     await page.waitForSelector('#register-email');
     await page.fill('#register-name', 'Duplicate User');

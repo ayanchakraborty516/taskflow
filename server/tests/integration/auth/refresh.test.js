@@ -62,6 +62,68 @@ describe('Integration: Refresh Token Rotation & Session Security (POST /api/v1/a
   // Group A: Valid Rotation
   // =========================================================================
   describe('Group A: Valid Rotation', () => {
+    it('rebinds a rotated JWT only to the same family’s active cookie, without extending expiry', async () => {
+      const login = await loginHelper();
+      const otherDevice = await loginHelper();
+      const claims = tokenService.verifyAccessToken(login.accessToken);
+      const expiresAt = Math.floor(Date.now() / 1000) + 90;
+      const prior = tokenService.generateAccessToken({
+        userId: claims.sub,
+        sessionId: claims.sid,
+        expiresAt,
+      });
+      const rotation = await request(app)
+        .post('/api/v1/auth/refresh')
+        .set('Cookie', login.cookieHeader)
+        .set('X-TaskFlow-Client', 'web')
+        .expect(200);
+      const currentCookie = rotation.headers['set-cookie'][0].split(';')[0];
+      const current = tokenService.verifyAccessToken(rotation.body.data.accessToken);
+      const denied = await request(app)
+        .get('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${prior}`)
+        .expect(401);
+      expect(denied.body.error.code).toBe('SESSION_ROTATED');
+
+      const sync = () =>
+        request(app).post('/api/v1/auth/sync').set('Authorization', `Bearer ${prior}`);
+      await sync().set('Cookie', currentCookie).expect(400);
+      await sync().set('X-TaskFlow-Client', 'web').expect(401);
+      await sync()
+        .set('X-TaskFlow-Client', 'web')
+        .set('Cookie', otherDevice.cookieHeader)
+        .expect(401);
+      await sync()
+        .set('X-TaskFlow-Client', 'web')
+        .set('Cookie', login.cookieHeader)
+        .expect(401);
+
+      const result = await sync()
+        .set('X-TaskFlow-Client', 'web')
+        .set('Cookie', currentCookie)
+        .expect(200);
+      expect(result.headers['set-cookie']).toBeUndefined();
+      expect(result.headers['cache-control']).toContain('no-store');
+      expect(tokenService.verifyAccessToken(result.body.data.accessToken)).toMatchObject({
+        sub: claims.sub,
+        sid: current.sid,
+        exp: expiresAt,
+      });
+      await request(app)
+        .get('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${result.body.data.accessToken}`)
+        .expect(200);
+      await request(app)
+        .post('/api/v1/auth/logout')
+        .set('X-TaskFlow-Client', 'web')
+        .set('Cookie', currentCookie)
+        .expect(200);
+      await sync()
+        .set('X-TaskFlow-Client', 'web')
+        .set('Cookie', currentCookie)
+        .expect(401);
+    });
+
     it('1. successfully rotates refresh token, returns new JWT and sets rotated HttpOnly cookie', async () => {
       const login = await loginHelper();
 

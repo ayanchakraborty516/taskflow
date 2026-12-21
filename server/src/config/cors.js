@@ -1,29 +1,29 @@
 import env from './env.js';
 import AppError from '../utils/AppError.js';
 
-const parseAllowedOrigins = originString => {
+export const parseAllowedOrigins = originString => {
   if (!originString) return ['http://localhost:5173'];
   return originString
     .split(',')
-    .map(o => o.trim())
+    .map(o => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 };
 
-const allowedOrigins = parseAllowedOrigins(env.CLIENT_ORIGIN);
+export const allowedOrigins = parseAllowedOrigins(env.CLIENT_ORIGIN);
+
+export const isOriginAllowed = origin => {
+  if (!origin) return true;
+  const normalized = origin.replace(/\/+$/, '');
+  if (allowedOrigins.includes(normalized)) return true;
+  if (env.NODE_ENV !== 'production' && /^http:\/\/localhost(:\d+)?$/.test(normalized)) {
+    return true;
+  }
+  return false;
+};
 
 export const corsOptions = {
   origin: (origin, callback) => {
-    // Allow non-browser requests with no origin (e.g. mobile, server-to-server, health probes)
-    if (!origin) {
-      return callback(null, true);
-    }
-
-    if (allowedOrigins.includes(origin)) {
-      return callback(null, true);
-    }
-
-    // Allow localhost during non-production development
-    if (env.NODE_ENV !== 'production' && /^http:\/\/localhost(:\d+)?$/.test(origin)) {
+    if (isOriginAllowed(origin)) {
       return callback(null, true);
     }
 
@@ -42,7 +42,7 @@ export const corsOptions = {
     'x-workspace-id',
     'x-taskflow-client',
   ],
-  exposedHeaders: ['Content-Range', 'X-Total-Count'],
+  exposedHeaders: ['Content-Range', 'X-Total-Count', 'Content-Disposition'],
   maxAge: 86400, // 24 hours
 };
 

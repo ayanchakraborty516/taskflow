@@ -34,10 +34,25 @@ export const TaskList = ({
             <tr className="border-b border-border-subtle bg-surface-elevated/40 text-text-muted font-medium select-none">
               <th
                 scope="col"
-                onClick={() => handleSort('taskNumber')}
-                className="py-3 px-4 cursor-pointer hover:text-text-primary transition-colors"
+                aria-sort={
+                  sortBy === 'taskNumber'
+                    ? sortOrder === 'asc'
+                      ? 'ascending'
+                      : 'descending'
+                    : 'none'
+                }
+                className="py-3 px-4"
               >
-                Key
+                <button
+                  type="button"
+                  onClick={() => handleSort('taskNumber')}
+                  className="hover:text-text-primary transition-colors inline-flex items-center gap-1 focus-visible:outline-none focus-visible:underline"
+                >
+                  Key
+                  {sortBy === 'taskNumber' && (
+                    <span aria-hidden="true">{sortOrder === 'asc' ? '↑' : '↓'}</span>
+                  )}
+                </button>
               </th>
               <th scope="col" className="py-3 px-4">
                 Title
@@ -53,10 +68,25 @@ export const TaskList = ({
               </th>
               <th
                 scope="col"
-                onClick={() => handleSort('dueDate')}
-                className="py-3 px-4 cursor-pointer hover:text-text-primary transition-colors"
+                aria-sort={
+                  sortBy === 'dueDate'
+                    ? sortOrder === 'asc'
+                      ? 'ascending'
+                      : 'descending'
+                    : 'none'
+                }
+                className="py-3 px-4"
               >
-                Due Date
+                <button
+                  type="button"
+                  onClick={() => handleSort('dueDate')}
+                  className="hover:text-text-primary transition-colors inline-flex items-center gap-1 focus-visible:outline-none focus-visible:underline"
+                >
+                  Due Date
+                  {sortBy === 'dueDate' && (
+                    <span aria-hidden="true">{sortOrder === 'asc' ? '↑' : '↓'}</span>
+                  )}
+                </button>
               </th>
               <th scope="col" className="py-3 px-4">
                 Assignees
@@ -81,8 +111,15 @@ export const TaskList = ({
                 <tr
                   key={task.id}
                   data-testid={`task-row-${task.id}`}
+                  tabIndex={0}
                   onClick={() => onSelectTask?.(task)}
-                  className="hover:bg-surface-elevated/40 transition-colors cursor-pointer group"
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectTask?.(task);
+                    }
+                  }}
+                  className="hover:bg-surface-elevated/40 transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
                 >
                   {/* Key */}
                   <td className="py-3 px-4 font-mono font-bold text-accent-light whitespace-nowrap">

@@ -1,6 +1,41 @@
 import { getPrismaClient } from '../../database/prisma.js';
 import projectRepository from '../projects/project.repository.js';
 
+const SAFE_USER_SELECT = Object.freeze({
+  id: true,
+  email: true,
+  displayName: true,
+  avatarUrl: true,
+});
+
+// Both the page and its total must use the same predicate. Prisma contains uses
+// PostgreSQL ILIKE, so treat %, _ and backslash as literal search characters.
+const projectTaskWhere = (workspaceId, projectId, filters) => {
+  const { status, priority, reporterId, assigneeId, overdue, search } = filters;
+  const term = search?.replace(/[\\%_]/g, '\\$&');
+  return {
+    workspaceId,
+    projectId,
+    ...(status ? { status } : {}),
+    ...(priority ? { priority } : {}),
+    ...(reporterId ? { reporterId } : {}),
+    ...(assigneeId ? { assignees: { some: { workspaceId, userId: assigneeId } } } : {}),
+    ...(overdue === true
+      ? {
+          dueDate: { lt: new Date() },
+          status: status || { notIn: ['DONE', 'CANCELLED'] },
+        }
+      : {}),
+    ...(term
+      ? {
+          OR: ['title', 'key', 'description'].map(field => ({
+            [field]: { contains: term, mode: 'insensitive' },
+          })),
+        }
+      : {}),
+  };
+};
+
 export class TaskRepository {
   constructor(prisma = getPrismaClient()) {
     this.prisma = prisma;
@@ -79,15 +114,10 @@ export class TaskRepository {
         },
         include: {
           reporter: {
-            select: {
-              id: true,
-              email: true,
-              displayName: true,
-              avatarUrl: true,
-            },
+            select: SAFE_USER_SELECT,
           },
           assignees: {
-            include: { user: true },
+            include: { user: { select: SAFE_USER_SELECT } },
           },
           subtasks: true,
         },
@@ -129,22 +159,64 @@ export class TaskRepository {
       },
       include: {
         reporter: {
-          select: {
-            id: true,
-            email: true,
-            displayName: true,
-            avatarUrl: true,
-          },
+          select: SAFE_USER_SELECT,
         },
         assignees: {
-          include: { user: true },
+          include: { user: { select: SAFE_USER_SELECT } },
         },
         subtasks: {
           orderBy: { position: 'asc' },
         },
         comments: {
           orderBy: { createdAt: 'asc' },
+          include: {
+            author: {
+              select: {
+                id: true,
+                displayName: true,
+                avatarUrl: true,
+              },
+            },
+          },
         },
+      },
+    });
+  }
+
+  /**
+   * Lightweight existence/metadata check without loading comments/subtasks/assignees.
+   */
+  async findTaskSummary(workspaceId, projectId, taskId, tx = this.prisma) {
+    return tx.task.findFirst({
+      where: {
+        workspaceId,
+        projectId,
+        id: taskId,
+      },
+      select: {
+        id: true,
+        workspaceId: true,
+        projectId: true,
+        taskNumber: true,
+        key: true,
+        title: true,
+        status: true,
+        priority: true,
+        position: true,
+        reporterId: true,
+      },
+    });
+  }
+
+  /**
+   * Deletes a task scoped to workspaceId and projectId.
+   */
+  async deleteTask(workspaceId, projectId, taskId, tx = this.prisma) {
+    return tx.task.deleteMany({
+      where: {
+        workspaceId,
+        projectId,
+        id: taskId,
       },
     });
   }
@@ -152,25 +224,19 @@ export class TaskRepository {
   /**
    * Retrieves a task by key scoped to project and workspace.
    */
-  async findByKey(projectId, key, tx = this.prisma) {
-    return tx.task.findUnique({
+  async findByKey(projectId, key, tx = this.prisma, workspaceId = null) {
+    return tx.task.findFirst({
       where: {
-        projectId_key: {
-          projectId,
-          key,
-        },
+        projectId,
+        key,
+        ...(workspaceId ? { workspaceId } : {}),
       },
       include: {
         reporter: {
-          select: {
-            id: true,
-            email: true,
-            displayName: true,
-            avatarUrl: true,
-          },
+          select: SAFE_USER_SELECT,
         },
         assignees: {
-          include: { user: true },
+          include: { user: { select: SAFE_USER_SELECT } },
         },
       },
     });
@@ -180,40 +246,47 @@ export class TaskRepository {
    * Lists tasks for a specific project with pagination, filtering, and deterministic sorting.
    */
   async listByProject(workspaceId, projectId, filters = {}, tx = this.prisma) {
-    const {
-      status,
-      priority,
-      skip = 0,
-      take = 20,
-      sortBy = 'createdAt',
-      sortOrder = 'desc',
-    } = filters;
+    const { skip = 0, take = 20, sortBy = 'createdAt', sortOrder = 'desc' } = filters;
 
-    const allowedSortFields = ['createdAt', 'updatedAt', 'dueDate', 'taskNumber'];
+    const allowedSortFields = [
+      'createdAt',
+      'updatedAt',
+      'dueDate',
+      'taskNumber',
+      'position',
+    ];
     const validSortBy = allowedSortFields.includes(sortBy) ? sortBy : 'createdAt';
     const validSortOrder = ['asc', 'desc'].includes(sortOrder) ? sortOrder : 'desc';
 
+    const where = projectTaskWhere(workspaceId, projectId, filters);
+
+    const orderBy =
+      validSortBy === 'position'
+        ? [{ position: validSortOrder }, { createdAt: 'asc' }, { id: 'asc' }]
+        : [{ [validSortBy]: validSortOrder }, { id: 'asc' }];
+
     return tx.task.findMany({
-      where: {
-        workspaceId,
-        projectId,
-        ...(status ? { status } : {}),
-        ...(priority ? { priority } : {}),
-      },
+      where,
       include: {
         reporter: {
-          select: {
-            id: true,
-            email: true,
-            displayName: true,
-            avatarUrl: true,
-          },
+          select: SAFE_USER_SELECT,
         },
         assignees: {
-          include: { user: true },
+          include: { user: { select: SAFE_USER_SELECT } },
+        },
+        subtasks: {
+          select: {
+            id: true,
+            workspaceId: true,
+            taskId: true,
+            title: true,
+            isCompleted: true,
+            position: true,
+          },
+          orderBy: { position: 'asc' },
         },
       },
-      orderBy: [{ [validSortBy]: validSortOrder }, { id: 'asc' }],
+      orderBy,
       skip,
       take,
     });
@@ -223,15 +296,7 @@ export class TaskRepository {
    * Counts total tasks matching filters for a project.
    */
   async countByProject(workspaceId, projectId, filters = {}, tx = this.prisma) {
-    const { status, priority } = filters;
-    return tx.task.count({
-      where: {
-        workspaceId,
-        projectId,
-        ...(status ? { status } : {}),
-        ...(priority ? { priority } : {}),
-      },
-    });
+    return tx.task.count({ where: projectTaskWhere(workspaceId, projectId, filters) });
   }
 
   /**
@@ -244,19 +309,26 @@ export class TaskRepository {
           workspaceId,
           id: taskId,
         },
+        ...(projectId ? { projectId } : {}),
       },
       data,
       include: {
         reporter: {
-          select: {
-            id: true,
-            email: true,
-            displayName: true,
-            avatarUrl: true,
-          },
+          select: SAFE_USER_SELECT,
         },
         assignees: {
-          include: { user: true },
+          include: { user: { select: SAFE_USER_SELECT } },
+        },
+        subtasks: {
+          select: {
+            id: true,
+            workspaceId: true,
+            taskId: true,
+            title: true,
+            isCompleted: true,
+            position: true,
+          },
+          orderBy: { position: 'asc' },
         },
       },
     });
@@ -703,17 +775,32 @@ export class TaskRepository {
   }
 
   /**
-   * Atomically batch updates positions for multiple tasks.
+   * Atomically batch updates positions for multiple tasks sequentially with explicit tenant scoping.
    */
-  async batchUpdateTaskPositions(updates, tx = this.prisma) {
-    return Promise.all(
-      updates.map(({ id, position }) =>
-        tx.task.update({
+  async batchUpdateTaskPositions(
+    updates,
+    tx = this.prisma,
+    workspaceId = null,
+    projectId = null
+  ) {
+    const sorted = [...updates].sort((a, b) => a.id.localeCompare(b.id));
+    const results = [];
+    for (const { id, position } of sorted) {
+      if (workspaceId && projectId) {
+        const res = await tx.task.updateMany({
+          where: { id, workspaceId, projectId },
+          data: { position },
+        });
+        results.push(res);
+      } else {
+        const res = await tx.task.update({
           where: { id },
           data: { position },
-        })
-      )
-    );
+        });
+        results.push(res);
+      }
+    }
+    return results;
   }
 }
 

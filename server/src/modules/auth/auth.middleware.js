@@ -1,17 +1,8 @@
-import env from '../../config/env.js';
 import tokenService from './token.service.js';
+import { isRotatedSession } from './sessionState.js';
 import AppError from '../../utils/AppError.js';
 import { getPrismaClient } from '../../database/prisma.js';
-
-const parseAllowedOrigins = originString => {
-  if (!originString) return ['http://localhost:5173'];
-  return originString
-    .split(',')
-    .map(o => o.trim())
-    .filter(Boolean);
-};
-
-const allowedOrigins = parseAllowedOrigins(env.CLIENT_ORIGIN);
+import { isOriginAllowed } from '../../config/cors.js';
 
 /**
  * Middleware that verifies that incoming browser requests originate from an allowed origin.
@@ -19,17 +10,7 @@ const allowedOrigins = parseAllowedOrigins(env.CLIENT_ORIGIN);
 export const validateOrigin = (req, _res, next) => {
   const origin = req.headers.origin;
 
-  // Non-browser or same-origin requests without origin header
-  if (!origin) {
-    return next();
-  }
-
-  if (allowedOrigins.includes(origin)) {
-    return next();
-  }
-
-  // Allow localhost during non-production development
-  if (env.NODE_ENV !== 'production' && /^http:\/\/localhost(:\d+)?$/.test(origin)) {
+  if (isOriginAllowed(origin)) {
     return next();
   }
 
@@ -83,6 +64,7 @@ export const authenticateToken = (req, _res, next) => {
 
   try {
     const payload = tokenService.verifyAccessToken(token);
+    req.accessTokenExpiry = payload.exp;
     req.user = {
       id: payload.sub,
       sessionId: payload.sid,
@@ -115,6 +97,7 @@ export const requireActiveSession = async (req, _res, next) => {
         id: true,
         userId: true,
         revokedAt: true,
+        lastUsedAt: true,
         expiresAt: true,
         family: {
           select: {
@@ -156,6 +139,9 @@ export const requireActiveSession = async (req, _res, next) => {
     }
 
     if (session.revokedAt !== null) {
+      if (isRotatedSession(session)) {
+        return next(AppError.unauthorized('Session has rotated.', 'SESSION_ROTATED'));
+      }
       return next(AppError.unauthorized('Session has been revoked.', 'SESSION_REVOKED'));
     }
 

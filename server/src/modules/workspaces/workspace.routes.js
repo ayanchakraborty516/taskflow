@@ -38,7 +38,10 @@ import {
 import { requireWorkspaceMember } from './workspace.middleware.js';
 import { WorkspacePermissions } from './workspace.policy.js';
 import projectRouter from '../projects/project.routes.js';
+import notificationRouter from '../notifications/notification.routes.js';
+import dashboardRouter from '../dashboard/dashboard.routes.js';
 import AppError from '../../utils/AppError.js';
+import env from '../../config/env.js';
 
 export const workspaceRouter = Router();
 
@@ -62,7 +65,7 @@ export const workspaceCreationLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
@@ -85,7 +88,7 @@ export const workspaceMutationLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
@@ -108,7 +111,7 @@ export const invitationIssuanceLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
@@ -131,7 +134,7 @@ export const invitationResponseLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
@@ -154,7 +157,7 @@ export const memberMutationLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 // ==============================================================================
@@ -352,8 +355,48 @@ workspaceRouter.delete(
 );
 
 // ==============================================================================
-// 6. Project Sub-Routes
+// 6. Dashboard, My Tasks, Notifications & Project Sub-Routes
 // ==============================================================================
-workspaceRouter.use('/:workspaceId/projects', projectRouter);
+workspaceRouter.use(
+  '/:workspaceId/dashboard',
+  validateOrigin,
+  authenticateToken,
+  requireActiveSession,
+  validateParams(workspaceParamsSchema),
+  requireWorkspaceMember(),
+  (req, res, next) => {
+    req.url = '/dashboard' + (req.url === '/' ? '' : req.url);
+    return dashboardRouter(req, res, next);
+  }
+);
+
+workspaceRouter.use(
+  '/:workspaceId/my-tasks',
+  validateOrigin,
+  authenticateToken,
+  requireActiveSession,
+  validateParams(workspaceParamsSchema),
+  requireWorkspaceMember(),
+  (req, res, next) => {
+    req.url = '/my-tasks' + (req.url === '/' ? '' : req.url);
+    return dashboardRouter(req, res, next);
+  }
+);
+
+workspaceRouter.use(
+  '/:workspaceId/notifications',
+  validateOrigin,
+  authenticateToken,
+  requireActiveSession,
+  validateParams(workspaceParamsSchema),
+  requireWorkspaceMember(),
+  notificationRouter
+);
+
+workspaceRouter.use(
+  '/:workspaceId/projects',
+  validateParams(workspaceParamsSchema),
+  projectRouter
+);
 
 export default workspaceRouter;

@@ -108,15 +108,17 @@ export const WorkspaceSwitcher = ({ className = '', position = 'bottom' }) => {
         {/* Dropdown Menu */}
         {isOpen && (
           <div
-            role="listbox"
-            aria-label="Workspaces"
-            className={`absolute z-40 w-64 bg-surface border border-border-subtle rounded-xl shadow-2xl p-1.5 space-y-1 ${dropdownPlacementClass}`}
+            className={`absolute z-40 w-full min-w-[220px] sm:w-64 bg-surface border border-border-subtle rounded-xl shadow-2xl p-1.5 space-y-1 ${dropdownPlacementClass}`}
           >
             <div className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-text-muted border-b border-border-subtle/60">
               Workspaces ({workspaces.length})
             </div>
 
-            <div className="max-h-56 overflow-y-auto space-y-0.5 py-1">
+            <div
+              role="listbox"
+              aria-label="Workspaces"
+              className="max-h-56 overflow-y-auto space-y-0.5 py-1"
+            >
               {workspaces.length === 0 ? (
                 <div className="px-3 py-3 text-center text-xs text-text-muted">
                   No workspaces found

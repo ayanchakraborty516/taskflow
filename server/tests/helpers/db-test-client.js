@@ -31,6 +31,7 @@ export const getTestPool = () => {
   if (!testPool) {
     testPool = new pg.Pool({
       connectionString: testDatabaseUrl,
+      options: '-c timezone=UTC',
       max: 4,
       idleTimeoutMillis: 10000,
     });

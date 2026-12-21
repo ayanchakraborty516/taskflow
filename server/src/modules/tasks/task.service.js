@@ -6,6 +6,7 @@ import {
   canViewTasks,
   assertCanCreateTask,
   assertCanUpdateTask,
+  assertCanDeleteTask,
   assertCanManageTaskAssignees,
   assertCanCreateSubtask,
   assertCanUpdateSubtask,
@@ -70,7 +71,33 @@ export class TaskService {
 
       const project = projectRows[0];
 
-      // Validate project lifecycle status
+      // 3. Revalidate actor's workspace membership under lock
+      const memberRows = await tx.$queryRaw`
+        SELECT role FROM "workspace_members"
+        WHERE "workspace_id" = ${workspaceId}::uuid AND "user_id" = ${userId}::uuid
+        FOR UPDATE
+      `;
+      if (!memberRows || memberRows.length === 0) {
+        throw AppError.notFound('Workspace not found.', 'WORKSPACE_NOT_FOUND');
+      }
+      const currentWorkspaceRole = memberRows[0].role;
+
+      // 4. Revalidate actor's project membership under lock BEFORE lifecycle check (anti-enumeration)
+      let currentProjectRole = null;
+
+      const projectMemberRows = await tx.$queryRaw`
+        SELECT role FROM "project_members"
+        WHERE "workspace_id" = ${workspaceId}::uuid AND "project_id" = ${projectId}::uuid AND "user_id" = ${userId}::uuid
+        FOR UPDATE
+      `;
+      if (projectMemberRows && projectMemberRows.length > 0) {
+        currentProjectRole = projectMemberRows[0].role;
+      }
+
+      // Assert creation permissions
+      assertCanCreateTask(currentWorkspaceRole, currentProjectRole);
+
+      // Validate project lifecycle status after verifying membership
       if (project.status === 'ARCHIVED') {
         throw AppError.badRequest(
           'Cannot create tasks in an archived project.',
@@ -92,39 +119,22 @@ export class TaskService {
         );
       }
 
-      // 3. Revalidate actor's workspace membership under lock
-      const memberRows = await tx.$queryRaw`
-        SELECT role FROM "workspace_members"
-        WHERE "workspace_id" = ${workspaceId}::uuid AND "user_id" = ${userId}::uuid
-        FOR UPDATE
-      `;
-      if (!memberRows || memberRows.length === 0) {
-        throw AppError.notFound('Workspace not found.', 'WORKSPACE_NOT_FOUND');
-      }
-      const currentWorkspaceRole = memberRows[0].role;
-
-      // 4. Revalidate actor's project membership under lock
-      let currentProjectRole = null;
-
-      const projectMemberRows = await tx.$queryRaw`
-        SELECT role FROM "project_members"
-        WHERE "workspace_id" = ${workspaceId}::uuid AND "project_id" = ${projectId}::uuid AND "user_id" = ${userId}::uuid
-        FOR UPDATE
-      `;
-      if (projectMemberRows && projectMemberRows.length > 0) {
-        currentProjectRole = projectMemberRows[0].role;
-      }
-
-      // Assert creation permissions
-      assertCanCreateTask(currentWorkspaceRole, currentProjectRole);
-
-      // 5. Atomically increment taskSequence
+      // 5. Atomically increment taskSequence and compute spaced initial position
       const taskNumber = await this.projectRepo.getNextTaskSequence(
         projectId,
         tx,
         workspaceId
       );
       const taskKey = `${project.key}-${taskNumber}`;
+
+      const maxPosRows = await tx.$queryRaw`
+        SELECT COALESCE(MAX(position), 0)::float AS "maxPos"
+        FROM "tasks"
+        WHERE "workspace_id" = ${workspaceId}::uuid
+          AND "project_id" = ${projectId}::uuid
+          AND status = 'TODO'::"TaskStatus"
+      `;
+      const initialPosition = (Number(maxPosRows?.[0]?.maxPos) || 0) + 1000.0;
 
       // 6. Insert Task record
       const task = await tx.task.create({
@@ -139,7 +149,7 @@ export class TaskService {
           priority: data.priority || 'MEDIUM',
           reporterId: userId,
           dueDate: data.dueDate || null,
-          position: data.position ?? 0,
+          position: data.position ?? initialPosition,
         },
         include: {
           reporter: {
@@ -150,8 +160,36 @@ export class TaskService {
               avatarUrl: true,
             },
           },
+          assignees: {
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  email: true,
+                  displayName: true,
+                  avatarUrl: true,
+                },
+              },
+            },
+          },
+          subtasks: true,
         },
       });
+
+      // 7. Record CREATED activity atomically
+      await this.repo.recordActivity(
+        {
+          workspaceId,
+          taskId: task.id,
+          actorId: userId,
+          eventType: 'CREATED',
+          metadata: {
+            title: task.title,
+            priority: task.priority,
+          },
+        },
+        tx
+      );
 
       return toTaskDTO(task);
     });
@@ -185,22 +223,24 @@ export class TaskService {
     const take = limit;
     const status = query.status;
     const priority = query.priority;
+    const assigneeId = query.assigneeId;
+    const reporterId = query.reporterId;
+    const search = query.search;
+    const overdue = query.overdue;
     const sortBy = query.sortBy || 'createdAt';
     const sortOrder = query.sortOrder || 'desc';
 
+    const filterObj = { status, priority, assigneeId, reporterId, search, overdue };
+
     const [tasks, total] = await Promise.all([
       this.repo.listByProject(workspaceId, projectId, {
-        status,
-        priority,
+        ...filterObj,
         skip,
         take,
         sortBy,
         sortOrder,
       }),
-      this.repo.countByProject(workspaceId, projectId, {
-        status,
-        priority,
-      }),
+      this.repo.countByProject(workspaceId, projectId, filterObj),
     ]);
 
     return {
@@ -1562,13 +1602,29 @@ export class TaskService {
         createdAt: currentComment.createdAt,
       });
 
-      // 8. Update comment content
+      // 8. Update comment content (skip write if unchanged)
+      const trimmedContent = data.content.trim();
+      if (trimmedContent === currentComment.content) {
+        return toTaskCommentDTO(currentComment);
+      }
+
       const updated = await this.repo.updateComment(
         workspaceId,
         taskId,
         commentId,
         {
-          content: data.content.trim(),
+          content: trimmedContent,
+        },
+        tx
+      );
+
+      await this.repo.recordActivity(
+        {
+          workspaceId,
+          taskId,
+          actorId: userId,
+          eventType: 'COMMENT_EDITED',
+          metadata: { commentId },
         },
         tx
       );
@@ -1682,8 +1738,19 @@ export class TaskService {
         userId,
       });
 
-      // 8. Delete comment
+      // 8. Delete comment and record audit event
       await this.repo.deleteComment(workspaceId, taskId, commentId, tx);
+
+      await this.repo.recordActivity(
+        {
+          workspaceId,
+          taskId,
+          actorId: userId,
+          eventType: 'COMMENT_DELETED',
+          metadata: { commentId },
+        },
+        tx
+      );
 
       return { removedCommentId: commentId };
     });
@@ -1926,7 +1993,9 @@ export class TaskService {
 
       let { position: newPosition, rebalance } = computePosition(
         otherTasks,
-        data.afterTaskId
+        data.afterTaskId === undefined && targetStatus !== currentTask.status
+          ? (otherTasks[otherTasks.length - 1]?.id ?? null)
+          : data.afterTaskId
       );
 
       // 8. Rebalance if precision exhausted or duplicate/inverted positions exist
@@ -1935,12 +2004,21 @@ export class TaskService {
           id: t.id,
           position: (idx + 1) * 1000.0,
         }));
-        await this.repo.batchUpdateTaskPositions(rebalanceUpdates, tx);
+        await this.repo.batchUpdateTaskPositions(
+          rebalanceUpdates,
+          tx,
+          workspaceId,
+          projectId
+        );
         otherTasks = otherTasks.map((t, idx) => ({
           ...t,
           position: (idx + 1) * 1000.0,
         }));
-        const retry = computePosition(otherTasks, data.afterTaskId);
+        const effectiveAfterId =
+          data.afterTaskId === undefined && targetStatus !== currentTask.status
+            ? (otherTasks[otherTasks.length - 1]?.id ?? null)
+            : data.afterTaskId;
+        const retry = computePosition(otherTasks, effectiveAfterId);
         newPosition = retry.position;
       }
 
@@ -1988,6 +2066,86 @@ export class TaskService {
       }
 
       return toTaskDTO(updatedTask);
+    });
+  }
+
+  /**
+   * Deletes a task and its dependent records (cascade) under canonical lock hierarchy.
+   * Permitted: Workspace OWNER/ADMIN or Project LEAD.
+   */
+  async deleteTask({ workspaceId, projectId, taskId, userId }) {
+    return executeTransaction(async tx => {
+      // 1. Workspace lock (FOR KEY SHARE)
+      const wsRows = await tx.$queryRaw`
+        SELECT id FROM "workspaces" WHERE "id" = ${workspaceId}::uuid FOR KEY SHARE
+      `;
+      if (!wsRows || wsRows.length === 0) {
+        throw AppError.notFound('Workspace not found.', 'WORKSPACE_NOT_FOUND');
+      }
+
+      // 2. Project lock (FOR UPDATE)
+      const projectRows = await tx.$queryRaw`
+        SELECT id, "workspace_id" AS "workspaceId", status
+        FROM "projects"
+        WHERE "workspace_id" = ${workspaceId}::uuid AND "id" = ${projectId}::uuid
+        FOR UPDATE
+      `;
+      if (!projectRows || projectRows.length === 0) {
+        throw AppError.notFound('Project not found.', 'PROJECT_NOT_FOUND');
+      }
+      const project = projectRows[0];
+
+      // 3. Workspace membership lock
+      const memberRows = await tx.$queryRaw`
+        SELECT role FROM "workspace_members"
+        WHERE "workspace_id" = ${workspaceId}::uuid AND "user_id" = ${userId}::uuid
+        FOR UPDATE
+      `;
+      if (!memberRows || memberRows.length === 0) {
+        throw AppError.notFound('Workspace not found.', 'WORKSPACE_NOT_FOUND');
+      }
+      const currentWorkspaceRole = memberRows[0].role;
+
+      // 4. Project membership lock BEFORE lifecycle state (anti-enumeration)
+      let currentProjectRole = null;
+      const projectMemberRows = await tx.$queryRaw`
+        SELECT role FROM "project_members"
+        WHERE "workspace_id" = ${workspaceId}::uuid AND "project_id" = ${projectId}::uuid AND "user_id" = ${userId}::uuid
+        FOR UPDATE
+      `;
+      if (projectMemberRows && projectMemberRows.length > 0) {
+        currentProjectRole = projectMemberRows[0].role;
+      }
+
+      assertCanDeleteTask(currentWorkspaceRole, currentProjectRole);
+
+      if (project.status === 'ARCHIVED') {
+        throw AppError.badRequest(
+          'Cannot delete tasks in an archived project.',
+          'PROJECT_ARCHIVED'
+        );
+      }
+      if (project.status === 'COMPLETED') {
+        throw AppError.badRequest(
+          'Cannot delete tasks in a completed project.',
+          'PROJECT_COMPLETED'
+        );
+      }
+
+      // 5. Lock target task row
+      const taskRows = await tx.$queryRaw`
+        SELECT id, key FROM "tasks"
+        WHERE "workspace_id" = ${workspaceId}::uuid AND "project_id" = ${projectId}::uuid AND "id" = ${taskId}::uuid
+        FOR UPDATE
+      `;
+      if (!taskRows || taskRows.length === 0) {
+        throw AppError.notFound('Task not found.', 'TASK_NOT_FOUND');
+      }
+
+      // 6. Delete task scoped by workspaceId & projectId (cascades assignees, subtasks, comments, activities, attachments)
+      await this.repo.deleteTask(workspaceId, projectId, taskId, tx);
+
+      return { deletedTaskId: taskId, key: taskRows[0].key };
     });
   }
 }

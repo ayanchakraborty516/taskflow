@@ -12,11 +12,17 @@ export const createTaskSchema = z
       .string({ required_error: 'Title is required' })
       .trim()
       .min(1, 'Title cannot be empty')
-      .max(200, 'Title cannot exceed 200 characters'),
+      .max(200, 'Title cannot exceed 200 characters')
+      .refine(val => !val.includes('\0'), {
+        message: 'Title cannot contain null bytes',
+      }),
     description: z
       .string()
       .trim()
       .max(10000, 'Description cannot exceed 10000 characters')
+      .refine(val => !val.includes('\0'), {
+        message: 'Description cannot contain null bytes',
+      })
       .nullable()
       .optional(),
     priority: z
@@ -84,8 +90,15 @@ export const listTasksQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   status: z.enum(['TODO', 'IN_PROGRESS', 'IN_REVIEW', 'DONE', 'CANCELLED']).optional(),
   priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT']).optional(),
+  assigneeId: z.string().uuid({ message: 'Invalid assignee ID format' }).optional(),
+  reporterId: z.string().uuid({ message: 'Invalid reporter ID format' }).optional(),
+  search: z.string().trim().max(200).optional(),
+  overdue: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform(v => (v === 'true' ? true : v === 'false' ? false : undefined)),
   sortBy: z
-    .enum(['createdAt', 'updatedAt', 'dueDate', 'taskNumber'])
+    .enum(['createdAt', 'updatedAt', 'dueDate', 'taskNumber', 'position'])
     .default('createdAt'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
 });
@@ -204,7 +217,10 @@ export const reorderTaskSchema = z
       .nullable()
       .optional(),
   })
-  .strict();
+  .strict()
+  .refine(data => data.targetStatus !== undefined || data.afterTaskId !== undefined, {
+    message: 'At least targetStatus or afterTaskId must be provided',
+  });
 
 export const assignUserSchema = z
   .object({

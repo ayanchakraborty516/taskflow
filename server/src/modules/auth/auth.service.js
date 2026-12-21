@@ -1,13 +1,17 @@
 import crypto from 'crypto';
 import userRepository from '../users/user.repository.js';
 import passwordService from './password.service.js';
-import tokenService from './token.service.js';
-import emailService from './email.service.js';
+import tokenService, { JWT_CONFIG } from './token.service.js';
+import emailService, { maskEmail } from './email.service.js';
 import { normalizeEmail } from './auth.validation.js';
 import { toPublicUser } from './auth.dto.js';
 import { executeTransaction } from '../../database/transaction.js';
 import AppError from '../../utils/AppError.js';
 import logger from '../../config/logger.js';
+import {
+  disconnectUserSockets,
+  disconnectSessionFamilySockets,
+} from '../../realtime/socket.js';
 
 const maskIp = ip => {
   if (!ip || typeof ip !== 'string') return null;
@@ -57,7 +61,10 @@ export class AuthService {
         passwordHash,
       });
 
-      logger.info({ userId: user.id, email: user.email }, 'User registered successfully');
+      logger.info(
+        { userId: user.id, email: maskEmail(user.email) },
+        'User registered successfully'
+      );
 
       return {
         user: toPublicUser(user),
@@ -108,25 +115,25 @@ export class AuthService {
       throw AppError.unauthorized('Invalid email or password.', 'INVALID_CREDENTIALS');
     }
 
-    // Account deactivated -> block authentication
-    if (!authUser.isActive) {
-      throw AppError.forbidden(
-        'Account has been deactivated. Please contact support.',
-        'ACCOUNT_DEACTIVATED'
-      );
-    }
-
     // Account has no password set (e.g. OAuth-only account)
     if (!authUser.passwordHash) {
       await this.pwdService.dummyVerify(password);
       throw AppError.unauthorized('Invalid email or password.', 'INVALID_CREDENTIALS');
     }
 
-    // Verify Argon2id password hash
+    // Verify Argon2id password hash BEFORE revealing account deactivation status
     const isValid = await this.pwdService.verifyPassword(authUser.passwordHash, password);
 
     if (!isValid) {
       throw AppError.unauthorized('Invalid email or password.', 'INVALID_CREDENTIALS');
+    }
+
+    // Account deactivated -> block authentication only after password proof
+    if (!authUser.isActive) {
+      throw AppError.forbidden(
+        'Account has been deactivated. Please contact support.',
+        'ACCOUNT_DEACTIVATED'
+      );
     }
 
     const needsRehash = this.pwdService.needsRehash(authUser.passwordHash);
@@ -168,16 +175,17 @@ export class AuthService {
     const rawRefreshToken = this.tokService.generateRefreshToken();
     const refreshTokenHash = this.tokService.hashRefreshToken(rawRefreshToken);
 
-    const now = new Date();
-    const familyExpiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000); // 30 days absolute
-    const sessionExpiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000); // 7 days sliding
-
     // 3. Atomically create SessionFamily and initial Session
     const sessionResult = await executeTransaction(async tx => {
       // Lock user row first to serialize with logout-all, password reset, and account deactivation
       await tx.$queryRaw`
         SELECT id FROM "users" WHERE id = ${user.id}::uuid FOR UPDATE
       `;
+
+      const clockRows = await tx.$queryRaw`SELECT clock_timestamp() AS now`;
+      const now = new Date(clockRows[0].now);
+      const familyExpiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000); // 30 days absolute
+      const sessionExpiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000); // 7 days sliding
 
       const activeUser = await tx.user.findUnique({
         where: { id: user.id },
@@ -249,10 +257,53 @@ export class AuthService {
 
     return {
       accessToken,
-      expiresIn: 900,
+      expiresIn: JWT_CONFIG.expiresInSeconds,
       user,
       rawRefreshToken,
     };
+  }
+
+  /**
+   * Another tab rotated our session. Rebind the still-valid JWT to the current
+   * cookie without consuming that cookie or extending the JWT's lifetime.
+   */
+  async syncSession({ userId, sessionId, expiresAt, rawRefreshToken }) {
+    if (
+      !rawRefreshToken ||
+      typeof rawRefreshToken !== 'string' ||
+      !Number.isInteger(expiresAt)
+    ) {
+      throw AppError.unauthorized('Session is no longer active.', 'SESSION_REVOKED');
+    }
+
+    const hash = this.tokService.hashRefreshToken(rawRefreshToken);
+    const [active] = await this.userRepo.prisma.$queryRaw`
+      SELECT successor.id
+      FROM sessions AS prior
+      JOIN session_families AS family ON family.id = prior.family_id AND family.user_id = prior.user_id
+      JOIN sessions AS successor ON successor.family_id = family.id AND successor.user_id = prior.user_id
+      JOIN users AS account ON account.id = prior.user_id
+      WHERE prior.id = ${sessionId}::uuid AND prior.user_id = ${userId}::uuid
+        AND prior.revoked_at = prior.last_used_at AND prior.expires_at > clock_timestamp()
+        AND successor.refresh_token_hash = ${hash} AND successor.created_at >= prior.revoked_at
+        AND successor.revoked_at IS NULL AND successor.expires_at > clock_timestamp()
+        AND family.revoked_at IS NULL AND family.expires_at > clock_timestamp()
+        AND account.is_active
+    `;
+    if (!active) {
+      throw AppError.unauthorized('Session is no longer active.', 'SESSION_REVOKED');
+    }
+
+    const accessToken = this.tokService.generateAccessToken({
+      userId,
+      sessionId: active.id,
+      expiresAt,
+    });
+    const expiresIn = Math.min(
+      JWT_CONFIG.expiresInSeconds,
+      expiresAt - Math.floor(Date.now() / 1000)
+    );
+    return { accessToken, expiresIn };
   }
 
   /**
@@ -288,8 +339,6 @@ export class AuthService {
       );
     }
 
-    const now = new Date();
-
     // Execute atomic rotation inside transaction with strict lock ordering
     const result = await executeTransaction(async tx => {
       // 1. Acquire exclusive lock on users row FIRST (Level 1 in universal hierarchy)
@@ -299,6 +348,9 @@ export class AuthService {
       await tx.$queryRaw`
         SELECT id FROM "users" WHERE id = ${candidateSession.userId}::uuid FOR UPDATE
       `;
+
+      const clockRows = await tx.$queryRaw`SELECT clock_timestamp() AS now`;
+      const now = new Date(clockRows[0].now);
 
       // 2. Acquire exclusive row lock on session_families (Level 2 in hierarchy)
       const families = await tx.$queryRaw`
@@ -382,8 +434,6 @@ export class AuthService {
             elapsedMs,
             isUserAgentMismatch,
             isIpMismatch,
-            sessionUa,
-            incomingUa,
             sessionIp: maskIp(sessionIp),
             incomingIp: maskIp(incomingIp),
           },
@@ -475,7 +525,7 @@ export class AuthService {
 
         return {
           accessToken,
-          expiresIn: 900,
+          expiresIn: JWT_CONFIG.expiresInSeconds,
           rawRefreshToken: result.rawRefreshToken,
         };
       }
@@ -488,12 +538,17 @@ export class AuthService {
         );
 
       case 'SUSPECTED_REPLAY':
+        disconnectSessionFamilySockets(
+          result.familyId,
+          'SESSION_REVOKED_REPLAY_DETECTED'
+        );
         throw AppError.unauthorized(
           'Session revoked due to detected token reuse.',
           'SESSION_REVOKED_REPLAY_DETECTED'
         );
 
       case 'FAMILY_REVOKED':
+        disconnectSessionFamilySockets(result.familyId, 'SESSION_FAMILY_REVOKED');
         throw AppError.unauthorized(
           'Session family has been revoked.',
           'SESSION_FAMILY_REVOKED'
@@ -507,6 +562,7 @@ export class AuthService {
         );
 
       case 'ACCOUNT_DEACTIVATED':
+        disconnectUserSockets(candidateSession.userId, 'ACCOUNT_DEACTIVATED');
         throw AppError.forbidden(
           'Account has been deactivated. Please contact support.',
           'ACCOUNT_DEACTIVATED'
@@ -570,7 +626,8 @@ export class AuthService {
           return;
         }
 
-        const now = new Date();
+        const clockRows = await tx.$queryRaw`SELECT clock_timestamp() AS now`;
+        const now = new Date(clockRows[0].now);
 
         // Atomically revoke the session family
         await tx.sessionFamily.update({
@@ -586,6 +643,8 @@ export class AuthService {
       },
       { retryOnTransient: true }
     );
+
+    disconnectSessionFamilySockets(candidateSession.familyId, 'LOGOUT');
 
     logger.info(
       { familyId: candidateSession.familyId },
@@ -625,7 +684,8 @@ export class AuthService {
           return { outcome: 'ACCOUNT_DEACTIVATED' };
         }
 
-        const now = new Date();
+        const clockRows = await tx.$queryRaw`SELECT clock_timestamp() AS now`;
+        const now = new Date(clockRows[0].now);
 
         // 2. Revoke all active session families belonging to this user
         const familyResult = await tx.sessionFamily.updateMany({
@@ -658,6 +718,8 @@ export class AuthService {
     if (result.outcome === 'USER_NOT_FOUND') {
       throw AppError.unauthorized('User not found.', 'UNAUTHORIZED');
     }
+
+    disconnectUserSockets(userId, 'LOGOUT_ALL');
 
     logger.info(
       {
@@ -923,6 +985,8 @@ export class AuthService {
       { retryOnTransient: true }
     );
 
+    disconnectUserSockets(targetUserId, 'PASSWORD_RESET');
+
     logger.info(
       { userId: targetUserId },
       'Password reset completed successfully; all existing sessions revoked'
@@ -1049,6 +1113,8 @@ export class AuthService {
       },
       { retryOnTransient: true }
     );
+
+    disconnectUserSockets(userId, 'PASSWORD_CHANGED');
 
     logger.info({ userId }, 'Password changed successfully; all active sessions revoked');
 

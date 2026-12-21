@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useContext } from 'react';
 import { X, ArrowRightLeft, AlertTriangle } from 'lucide-react';
 import Button from '../../../components/ui/Button.jsx';
 import { useWorkspace } from '../hooks/useWorkspace.js';
+import { AuthContext } from '../../../app/providers/AuthProvider.jsx';
 import { ApiError } from '../../../lib/api/apiError.js';
 
 export const TransferOwnershipDialog = ({
@@ -13,6 +14,8 @@ export const TransferOwnershipDialog = ({
   workspaceName: propWorkspaceName,
 }) => {
   const { activeWorkspaceId, activeWorkspace, transferOwnership } = useWorkspace();
+  const auth = useContext(AuthContext);
+  const user = auth?.user;
   const workspaceId = propWorkspaceId || activeWorkspaceId;
   const workspaceName = propWorkspaceName || activeWorkspace?.name || 'this workspace';
 
@@ -22,9 +25,13 @@ export const TransferOwnershipDialog = ({
   const [error, setError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Filter members: must be a different user and not already OWNER
+  // Filter members: must be a different user, active, and not already OWNER
   const eligibleMembers = members.filter(
-    m => m.role !== 'OWNER' && m.user?.isActive !== false
+    m =>
+      m.role !== 'OWNER' &&
+      (!user?.id || m.userId !== user.id) &&
+      m.isActive !== false &&
+      m.user?.isActive !== false
   );
 
   useEffect(() => {

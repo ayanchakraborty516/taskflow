@@ -6,6 +6,7 @@
  */
 
 export const FATAL_SESSION_CODES = new Set([
+  'SESSION_REVOKED',
   'SESSION_FAMILY_REVOKED',
   'SESSION_REVOKED_REPLAY_DETECTED',
   'SESSION_EXPIRED',
@@ -16,9 +17,7 @@ export const FATAL_SESSION_CODES = new Set([
 
 export const NON_RETRYABLE_AUTH_CODES = new Set([
   'INVALID_CREDENTIALS',
-  'INVALID_CURRENT_PASSWORD',
   'INVALID_OR_EXPIRED_TOKEN',
-  'INVALID_RESET_TOKEN',
   'PASSWORD_REUSE_FORBIDDEN',
   'CONCURRENT_CREDENTIAL_MUTATION',
   'VALIDATION_ERROR',
@@ -28,11 +27,7 @@ export const NON_RETRYABLE_AUTH_CODES = new Set([
   ...FATAL_SESSION_CODES,
 ]);
 
-export const RECOVERABLE_TOKEN_CODES = new Set([
-  'TOKEN_EXPIRED',
-  'ACCESS_TOKEN_EXPIRED',
-  'SESSION_REVOKED',
-]);
+export const RECOVERABLE_TOKEN_CODES = new Set(['TOKEN_EXPIRED']);
 
 export class ApiError extends Error {
   /**
@@ -71,7 +66,6 @@ export class ApiError extends Error {
   get isSessionRevoked() {
     return (
       FATAL_SESSION_CODES.has(this.code) ||
-      (this.status === 401 && FATAL_SESSION_CODES.has(this.code)) ||
       (this.status === 403 && this.code === 'ACCOUNT_DEACTIVATED')
     );
   }
@@ -136,9 +130,9 @@ export class ApiError extends Error {
 
     if (
       error instanceof TypeError ||
-      error?.message?.includes('fetch') ||
-      error?.message?.includes('network') ||
-      error?.message?.includes('Failed to fetch')
+      error?.message === 'Failed to fetch' ||
+      error?.message === 'Load failed' ||
+      error?.message?.includes('NetworkError')
     ) {
       return new ApiError(
         'Unable to connect to the server. Please check your network connection.',

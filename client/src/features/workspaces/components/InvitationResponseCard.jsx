@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Mail,
@@ -15,16 +15,29 @@ import { pendingInvitationStore } from '../security/pendingInvitationStore.js';
 import { useWorkspace } from '../hooks/useWorkspace.js';
 import { ApiError } from '../../../lib/api/apiError.js';
 
-export const InvitationResponseCard = ({ isAuthenticated, user }) => {
+export const InvitationResponseCard = ({
+  isAuthenticated,
+  user,
+  initialToken = null,
+}) => {
   const navigate = useNavigate();
   const { loadWorkspaces } = useWorkspace();
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [outcome, setOutcome] = useState(null); // { type: 'accepted' | 'declined', message: string, workspace?: Object }
+  const navTimerRef = useRef(null);
 
-  const hasToken = pendingInvitationStore.hasToken();
-  const token = pendingInvitationStore.getToken();
+  useEffect(() => {
+    return () => {
+      if (navTimerRef.current) {
+        clearTimeout(navTimerRef.current);
+      }
+    };
+  }, []);
+
+  const token = initialToken || pendingInvitationStore.getToken();
+  const hasToken = Boolean(token);
 
   const handleAccept = async () => {
     if (!token) return;
@@ -47,8 +60,7 @@ export const InvitationResponseCard = ({ isAuthenticated, user }) => {
         await loadWorkspaces(result.workspace.id);
       }
 
-      // Auto-navigate to dashboard after brief delay
-      setTimeout(() => {
+      navTimerRef.current = setTimeout(() => {
         navigate('/', { replace: true });
       }, 1500);
     } catch (err) {

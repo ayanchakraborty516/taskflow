@@ -5,6 +5,11 @@ import TaskAssigneeList from '../features/tasks/components/TaskAssigneeList.jsx'
 import SubtaskChecklist from '../features/tasks/components/SubtaskChecklist.jsx';
 import TaskComments from '../features/tasks/components/TaskComments.jsx';
 import TaskActivityTimeline from '../features/tasks/components/TaskActivityTimeline.jsx';
+import TaskAttachments from '../features/tasks/components/TaskAttachments.jsx';
+import { taskApi } from '../features/tasks/api/taskApi.js';
+import { getSocket } from '../lib/realtime/socketClient.js';
+
+vi.mock('../lib/realtime/socketClient.js', () => ({ getSocket: vi.fn() }));
 
 describe('Task Collaboration Components', () => {
   beforeEach(() => {
@@ -297,6 +302,93 @@ describe('Task Collaboration Components', () => {
     it('2. displays placeholder message when activities list is empty', () => {
       render(<TaskActivityTimeline activities={[]} isLoading={false} />);
       expect(screen.getByText(/no activity history recorded yet/i)).toBeInTheDocument();
+    });
+  });
+
+  describe('TaskAttachments', () => {
+    it('aborts in-flight list and upload requests on unmount and ignores foreign socket events', async () => {
+      const listeners = new Map();
+      getSocket.mockReturnValue({
+        on: (event, handler) => listeners.set(event, handler),
+        off: event => listeners.delete(event),
+      });
+
+      const listSignals = [];
+      let resolveUpload;
+      let uploadSignal;
+      const listSpy = vi
+        .spyOn(taskApi, 'listAttachments')
+        .mockImplementation(async (_w, _p, _t, { signal }) => {
+          listSignals.push(signal);
+          return [
+            {
+              id: 'att-1',
+              fileName: 'spec.pdf',
+              fileSize: 1024,
+              uploaderId: 'u-1',
+            },
+          ];
+        });
+      vi.spyOn(taskApi, 'uploadAttachment').mockImplementation(
+        async (_w, _p, _t, _file, { signal }) => {
+          uploadSignal = signal;
+          return new Promise(resolve => {
+            resolveUpload = resolve;
+          });
+        }
+      );
+
+      const onChanged = vi.fn();
+      const { unmount } = render(
+        <TaskAttachments
+          workspaceId="ws-1"
+          projectId="proj-1"
+          taskId="task-1"
+          currentUserId="u-1"
+          canUpload={true}
+          canDeleteAny={true}
+          isProjectActive={true}
+          onChanged={onChanged}
+        />
+      );
+
+      expect(await screen.findByText('spec.pdf')).toBeInTheDocument();
+      expect(listSpy).toHaveBeenCalledTimes(1);
+
+      // Foreign task event must not refresh attachments
+      listeners.get('attachment:updated')({ taskId: 'other-task' });
+      expect(listSpy).toHaveBeenCalledTimes(1);
+
+      // Foreign project event with matching taskId must not refresh attachments
+      listeners.get('attachment:updated')({
+        taskId: 'task-1',
+        projectId: 'other-project',
+      });
+      expect(listSpy).toHaveBeenCalledTimes(1);
+
+      // Start upload and unmount before completion
+      const fileInput = screen.getByLabelText(/upload attachment file/i);
+      const file = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+      fireEvent.change(fileInput, { target: { files: [file] } });
+
+      expect(uploadSignal).toBeDefined();
+      expect(uploadSignal.aborted).toBe(false);
+
+      unmount();
+
+      expect(listSignals[0].aborted).toBe(true);
+      expect(uploadSignal.aborted).toBe(true);
+      expect(listeners.size).toBe(0);
+
+      // Resolve upload after unmount — must not invoke onChanged
+      resolveUpload({
+        id: 'att-2',
+        fileName: 'notes.txt',
+        fileSize: 5,
+        uploaderId: 'u-1',
+      });
+      await Promise.resolve();
+      expect(onChanged).not.toHaveBeenCalled();
     });
   });
 });

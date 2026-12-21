@@ -5,6 +5,7 @@ import {
   register,
   login,
   refresh,
+  syncSession,
   logout,
   logoutAll,
   getMe,
@@ -18,6 +19,7 @@ import {
   forgotPasswordSchema,
   resetPasswordSchema,
   changePasswordSchema,
+  normalizeEmail,
   validateBody,
 } from './auth.validation.js';
 import {
@@ -50,16 +52,17 @@ export const registrationLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
- * Credential Verification Rate Limiter (Prepared for Phase 3C):
+ * Credential Verification Rate Limiter:
  * Restricts failed login attempts to 5 per 15-minute window per IP.
  */
 export const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 5,
+  skipSuccessfulRequests: true,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   handler: (_req, _res, next) => {
@@ -71,7 +74,7 @@ export const loginLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
@@ -92,7 +95,7 @@ export const refreshLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
@@ -113,7 +116,7 @@ export const logoutLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
@@ -134,7 +137,7 @@ export const logoutAllLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
@@ -155,7 +158,7 @@ export const forgotPasswordLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
@@ -172,9 +175,7 @@ export const forgotPasswordAccountLimiter = rateLimit({
   validate: { keyGeneratorIpFallback: false },
   keyGenerator: req => {
     const rawEmail =
-      typeof req.body?.email === 'string'
-        ? req.body.email.trim().normalize('NFKC').toLowerCase()
-        : '';
+      typeof req.body?.email === 'string' ? normalizeEmail(req.body.email) : '';
     if (!rawEmail) {
       return req.ip || 'unknown-ip';
     }
@@ -193,7 +194,7 @@ export const forgotPasswordAccountLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
@@ -214,7 +215,7 @@ export const resetPasswordLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
@@ -239,17 +240,51 @@ export const changePasswordLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+});
+
+export const meLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  validate: { keyGeneratorIpFallback: false },
+  keyGenerator: req => req.user?.id || req.ip || 'unknown-user',
+  handler: (_req, _res, next) => {
+    next(
+      new AppError(
+        'Too many requests. Please try again shortly.',
+        429,
+        'RATE_LIMIT_EXCEEDED'
+      )
+    );
+  },
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 // POST /api/v1/auth/register
-authRouter.post('/register', registrationLimiter, validateBody(registerSchema), register);
+authRouter.post(
+  '/register',
+  validateOrigin,
+  registrationLimiter,
+  validateBody(registerSchema),
+  register
+);
 
 // POST /api/v1/auth/login
 authRouter.post('/login', validateOrigin, loginLimiter, validateBody(loginSchema), login);
 
 // POST /api/v1/auth/refresh
 authRouter.post('/refresh', validateOrigin, requireCsrfHeader, refreshLimiter, refresh);
+
+authRouter.post(
+  '/sync',
+  validateOrigin,
+  requireCsrfHeader,
+  authenticateToken,
+  meLimiter,
+  syncSession
+);
 
 // POST /api/v1/auth/logout
 authRouter.post('/logout', validateOrigin, requireCsrfHeader, logoutLimiter, logout);
@@ -266,15 +301,15 @@ authRouter.post(
 );
 
 // GET /api/v1/auth/me
-authRouter.get('/me', authenticateToken, requireActiveSession, getMe);
+authRouter.get('/me', authenticateToken, requireActiveSession, meLimiter, getMe);
 
 // POST /api/v1/auth/forgot-password
 authRouter.post(
   '/forgot-password',
   validateOrigin,
   forgotPasswordLimiter,
-  forgotPasswordAccountLimiter,
   validateBody(forgotPasswordSchema),
+  forgotPasswordAccountLimiter,
   forgotPassword
 );
 

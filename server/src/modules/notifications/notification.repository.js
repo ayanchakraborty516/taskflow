@@ -1,12 +1,14 @@
 import { getPrismaClient } from '../../database/prisma.js';
 
+const MAX_LIMIT = 50;
+
 export class NotificationRepository {
   constructor(prisma = getPrismaClient()) {
     this.prisma = prisma;
   }
 
   async createNotification(
-    { recipientId, workspaceId, type, title, payload = {} },
+    { recipientId, workspaceId = null, type, title, payload = {} },
     tx = this.prisma
   ) {
     return tx.notification.create({
@@ -22,24 +24,47 @@ export class NotificationRepository {
 
   async listNotifications(
     recipientId,
-    { unreadOnly = false, limit = 50 } = {},
+    { workspaceId = null, unreadOnly = false, limit = 30 } = {},
     tx = this.prisma
   ) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 30, 1), MAX_LIMIT);
     return tx.notification.findMany({
       where: {
         recipientId,
+        ...(workspaceId ? { workspaceId } : {}),
         ...(unreadOnly ? { readAt: null } : {}),
       },
-      orderBy: { createdAt: 'desc' },
-      take: limit,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: safeLimit,
     });
   }
 
-  async markAsRead(id, recipientId, tx = this.prisma) {
+  async countUnread(recipientId, workspaceId = null, tx = this.prisma) {
+    return tx.notification.count({
+      where: {
+        recipientId,
+        ...(workspaceId ? { workspaceId } : {}),
+        readAt: null,
+      },
+    });
+  }
+
+  async findById(id, recipientId, workspaceId = null, tx = this.prisma) {
+    return tx.notification.findFirst({
+      where: {
+        id,
+        recipientId,
+        ...(workspaceId ? { workspaceId } : {}),
+      },
+    });
+  }
+
+  async markAsRead(id, recipientId, workspaceId = null, tx = this.prisma) {
     return tx.notification.updateMany({
       where: {
         id,
         recipientId,
+        ...(workspaceId ? { workspaceId } : {}),
         readAt: null,
       },
       data: {
@@ -48,10 +73,11 @@ export class NotificationRepository {
     });
   }
 
-  async markAllAsRead(recipientId, tx = this.prisma) {
+  async markAllAsRead(recipientId, workspaceId = null, tx = this.prisma) {
     return tx.notification.updateMany({
       where: {
         recipientId,
+        ...(workspaceId ? { workspaceId } : {}),
         readAt: null,
       },
       data: {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, LogOut, AlertTriangle } from 'lucide-react';
 import Button from '../../../components/ui/Button.jsx';
 import { projectApi } from '../api/projectApi.js';
@@ -15,6 +15,15 @@ export const LeaveProjectDialog = ({
   const { activeWorkspaceId } = useWorkspace();
   const [error, setError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKey = e => {
+      if (e.key === 'Escape' && !isSubmitting) onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isOpen, isSubmitting, onClose]);
 
   if (!isOpen || !project) return null;
 

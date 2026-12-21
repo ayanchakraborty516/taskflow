@@ -7,6 +7,8 @@ import {
   MessageSquare,
   History,
   Info,
+  Paperclip,
+  Trash2,
 } from 'lucide-react';
 import Badge from '../../../components/ui/Badge.jsx';
 import Button from '../../../components/ui/Button.jsx';
@@ -14,11 +16,15 @@ import TaskAssigneeList from './TaskAssigneeList.jsx';
 import SubtaskChecklist from './SubtaskChecklist.jsx';
 import TaskComments from './TaskComments.jsx';
 import TaskActivityTimeline from './TaskActivityTimeline.jsx';
+import TaskAttachments from './TaskAttachments.jsx';
 import { useTask } from '../hooks/useTask.js';
 import { useTaskAssignees } from '../hooks/useTaskAssignees.js';
 import { useSubtasks } from '../hooks/useSubtasks.js';
 import { useTaskComments } from '../hooks/useTaskComments.js';
 import { useTaskActivities } from '../hooks/useTaskActivities.js';
+import { taskApi } from '../api/taskApi.js';
+import { getSocket } from '../../../lib/realtime/socketClient.js';
+import { useWorkspace } from '../../workspaces/hooks/useWorkspace.js';
 import {
   STATUS_CONFIG,
   PRIORITY_CONFIG,
@@ -30,11 +36,13 @@ import {
   canUpdateTaskStatus,
   canManageTaskAssignees,
   canCreateSubtask,
+  canUpdateSubtask,
   canDeleteSubtask,
   canCreateComment,
   TaskStatuses,
   TaskPriorities,
 } from '../utils/taskPolicy.js';
+import { validateUpdateTaskForm } from '../utils/taskValidation.js';
 
 export const TaskDetailDrawer = ({
   isOpen,
@@ -47,13 +55,24 @@ export const TaskDetailDrawer = ({
   currentUserId,
   projectMembers = [],
   onTaskUpdated,
+  onTaskDeleted,
 }) => {
-  const { task, isLoading, isNotFound, updateTask } = useTask(projectId, taskId);
-  const { assignees, assignUser, unassignUser } = useTaskAssignees(
-    projectId,
-    taskId,
-    task?.assignees
-  );
+  const { activeWorkspaceId } = useWorkspace();
+  const {
+    task,
+    isLoading,
+    isNotFound,
+    error: taskError,
+    refresh: refreshTask,
+    updateTask,
+    applyTaskUpdate,
+  } = useTask(projectId, taskId);
+  const {
+    assignees,
+    assignUser,
+    unassignUser,
+    refresh: refreshAssignees,
+  } = useTaskAssignees(projectId, taskId, task?.assignees);
   const {
     subtasks,
     progress,
@@ -61,12 +80,15 @@ export const TaskDetailDrawer = ({
     toggleSubtask,
     updateSubtaskTitle,
     deleteSubtask,
+    refresh: refreshSubtasks,
   } = useSubtasks(projectId, taskId, task?.subtasks);
-  const { comments, addComment, editComment, deleteComment } = useTaskComments(
-    projectId,
-    taskId,
-    task?.comments
-  );
+  const {
+    comments,
+    addComment,
+    editComment,
+    deleteComment,
+    refresh: refreshComments,
+  } = useTaskComments(projectId, taskId, task?.comments);
   const {
     activities,
     isLoading: isActivitiesLoading,
@@ -74,39 +96,95 @@ export const TaskDetailDrawer = ({
   } = useTaskActivities(projectId, taskId);
 
   const [activeTab, setActiveTab] = useState('DETAILS');
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [status, setStatus] = useState('TODO');
-  const [priority, setPriority] = useState('MEDIUM');
-  const [dueDate, setDueDate] = useState('');
-  const [syncedTaskKey, setSyncedTaskKey] = useState(null);
+  const [edits, setEdits] = useState({});
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveError, setSaveError] = useState(null);
+  const [isConfirmDelete, setIsConfirmDelete] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const closeButtonRef = useRef(null);
   const previousFocusRef = useRef(null);
   const wasOpenRef = useRef(false);
   const saveTimerRef = useRef(null);
 
-  // Sync form fields immediately when loaded task data changes
-  const taskSnapshotKey = task
-    ? `${task.id}:${task.updatedAt || ''}:${task.title || ''}:${task.status || ''}:${task.priority || ''}:${task.dueDate || ''}:${task.description || ''}`
-    : null;
-  if (taskSnapshotKey && syncedTaskKey !== taskSnapshotKey) {
-    setSyncedTaskKey(taskSnapshotKey);
-    setTitle(task.title || '');
-    setDescription(task.description || '');
-    setStatus(task.status || 'TODO');
-    setPriority(task.priority || 'MEDIUM');
-    setDueDate(task.dueDate ? task.dueDate.split('T')[0] : '');
-  }
+  // Keep drafts only for fields the user changed. Untouched fields follow
+  // the current server values even while a teammate is moving the card.
+  const saved = {
+    title: task?.title || '',
+    description: task?.description || '',
+    status: task?.status || 'TODO',
+    priority: task?.priority || 'MEDIUM',
+    dueDate: task?.dueDate?.split('T')[0] || '',
+  };
+  const { title, description, status, priority, dueDate } = { ...saved, ...edits };
+  const editField = (field, value) => {
+    setSaveSuccess(false);
+    setSaveError(null);
+    setEdits(previous => {
+      const next = { ...previous, [field]: value };
+      if (value === saved[field]) delete next[field];
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (!isOpen || !taskId) return;
+    const socket = getSocket();
+    if (!socket) return;
+
+    // The project page owns the room. Only update this drawer's task.
+    const onTaskUpdate = ({ task: updated }) => {
+      if (
+        updated?.id !== taskId ||
+        updated.projectId !== projectId ||
+        updated.workspaceId !== activeWorkspaceId
+      )
+        return;
+      applyTaskUpdate(updated);
+      refreshActivities();
+    };
+    const forThisTask = refresh => payload => {
+      if (
+        payload?.taskId !== taskId ||
+        (payload.projectId && payload.projectId !== projectId) ||
+        (payload.workspaceId && payload.workspaceId !== activeWorkspaceId)
+      )
+        return;
+      refresh?.();
+      refreshActivities();
+    };
+    const handlers = {
+      'task:updated': onTaskUpdate,
+      'task:reordered': onTaskUpdate,
+      'subtask:updated': forThisTask(refreshSubtasks),
+      'assignee:updated': forThisTask(refreshAssignees),
+      'comment:updated': forThisTask(refreshComments),
+      'attachment:updated': forThisTask(),
+    };
+    for (const [event, handler] of Object.entries(handlers)) socket.on(event, handler);
+    return () => {
+      for (const [event, handler] of Object.entries(handlers)) socket.off(event, handler);
+    };
+  }, [
+    isOpen,
+    activeWorkspaceId,
+    projectId,
+    taskId,
+    applyTaskUpdate,
+    refreshAssignees,
+    refreshSubtasks,
+    refreshComments,
+    refreshActivities,
+  ]);
 
   // Reset transient UI state when switching tasks or reopening drawer
   useEffect(() => {
+    setEdits({});
     setActiveTab('DETAILS');
     setSaveSuccess(false);
     setSaveError(null);
+    setIsConfirmDelete(false);
   }, [isOpen, taskId]);
 
   // Manage drawer focus on open and restore trigger focus on close
@@ -167,6 +245,21 @@ export const TaskDetailDrawer = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  const usersMap = React.useMemo(() => {
+    const map = {};
+    for (const m of projectMembers || []) {
+      const name = m.user?.displayName || m.displayName || m.email;
+      if (m.userId && name) map[m.userId] = name;
+    }
+    for (const a of assignees || []) {
+      if (a.userId && a.displayName) map[a.userId] = a.displayName;
+    }
+    if (task?.reporter?.id && task?.reporter?.displayName) {
+      map[task.reporter.id] = task.reporter.displayName;
+    }
+    return map;
+  }, [projectMembers, assignees, task?.reporter]);
+
   if (!isOpen) return null;
 
   const isProjectActive = project?.status === 'ACTIVE';
@@ -185,35 +278,67 @@ export const TaskDetailDrawer = ({
     isProjectActive && canManageTaskAssignees(workspaceRole, projectMemberRole);
   const canSubtaskCreate =
     isProjectActive && canCreateSubtask(workspaceRole, projectMemberRole);
+  const canSubtaskToggle =
+    isProjectActive &&
+    canUpdateSubtask({
+      workspaceRole,
+      projectMemberRole,
+      isReporterOrAssignee,
+      hasTitleChange: false,
+    });
+  const canSubtaskEditTitle =
+    isProjectActive &&
+    canUpdateSubtask({
+      workspaceRole,
+      projectMemberRole,
+      isReporterOrAssignee,
+      hasTitleChange: true,
+    });
   const canSubtaskDelete =
     isProjectActive &&
     canDeleteSubtask(workspaceRole, projectMemberRole, isReporterOrAssignee);
+  const canDeleteCurrentTask =
+    isProjectActive && canManageTaskAssignees(workspaceRole, projectMemberRole);
   const canCommentPost =
     isProjectActive && canCreateComment(workspaceRole, projectMemberRole);
 
+  const changes = Object.fromEntries(
+    Object.entries(edits).filter(
+      ([field, value]) =>
+        value !== saved[field] && (field === 'status' ? canEditStatus : canEditDetails)
+    )
+  );
+  const hasChanges = Object.keys(changes).length > 0;
   const handleSaveDetails = async () => {
-    if (!canEditDetails && !canEditStatus) return;
-    setIsSaving(true);
+    if (!hasChanges || isSaving) return;
     setSaveSuccess(false);
     setSaveError(null);
+
+    const payload = { ...changes };
+    if (payload.description === '') payload.description = null;
+    if ('dueDate' in payload) payload.dueDate = dueDate ? toUtcIsoString(dueDate) : null;
+
+    const { isValid, errors } = validateUpdateTaskForm(payload);
+    if (!isValid) {
+      setSaveError(Object.values(errors)[0]);
+      return;
+    }
+
+    setIsSaving(true);
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
 
     try {
-      const payload = {};
-      if (canEditDetails) {
-        payload.title = title;
-        payload.description = description || null;
-        payload.priority = priority;
-        payload.dueDate = dueDate ? toUtcIsoString(dueDate) : null;
-      }
-      if (canEditStatus) {
-        payload.status = status;
-      }
-
       const updated = await updateTask(payload);
+      setEdits(previous => {
+        const next = { ...previous };
+        for (const [field, value] of Object.entries(changes)) {
+          if (next[field] === value) delete next[field];
+        }
+        return next;
+      });
       onTaskUpdated?.(updated);
       refreshActivities();
       setSaveSuccess(true);
@@ -222,6 +347,22 @@ export const TaskDetailDrawer = ({
       setSaveError(err?.message || 'Failed to save task details.');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleDeleteTask = async () => {
+    if (!canDeleteCurrentTask || !activeWorkspaceId || !projectId || !taskId) return;
+    setIsDeleting(true);
+    setSaveError(null);
+    try {
+      await taskApi.deleteTask(activeWorkspaceId, projectId, taskId);
+      onTaskDeleted?.(taskId);
+      onClose?.();
+    } catch (err) {
+      setSaveError(err?.message || 'Failed to delete task.');
+      setIsConfirmDelete(false);
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -283,7 +424,7 @@ export const TaskDetailDrawer = ({
           </div>
         </div>
 
-        {/* Not Found View */}
+        {/* Not Found / Error View */}
         {isNotFound ? (
           <div className="p-8 text-center space-y-3">
             <AlertCircle className="w-8 h-8 text-amber-400 mx-auto" />
@@ -291,6 +432,20 @@ export const TaskDetailDrawer = ({
             <p className="text-xs text-text-muted">
               This task may have been removed or you do not have permission to access it.
             </p>
+          </div>
+        ) : taskError && !task ? (
+          <div role="alert" className="p-8 text-center space-y-3">
+            <AlertCircle className="w-8 h-8 text-red-400 mx-auto" />
+            <h3 className="text-base font-semibold text-text-primary">
+              Failed to load task
+            </h3>
+            <p className="text-xs text-text-muted">
+              {taskError.message ||
+                'An unexpected error occurred while loading this task.'}
+            </p>
+            <Button variant="secondary" size="sm" onClick={() => refreshTask()}>
+              Retry
+            </Button>
           </div>
         ) : isLoading || !task ? (
           <div className="p-6 space-y-4 animate-pulse">
@@ -318,6 +473,7 @@ export const TaskDetailDrawer = ({
                   label: `Comments (${comments.length})`,
                   icon: MessageSquare,
                 },
+                { id: 'FILES', label: 'Files', icon: Paperclip },
                 { id: 'ACTIVITY', label: 'Activity', icon: History },
               ].map(tab => {
                 const isActive = activeTab === tab.id;
@@ -359,7 +515,8 @@ export const TaskDetailDrawer = ({
                         id="task-drawer-title"
                         type="text"
                         value={title}
-                        onChange={e => setTitle(e.target.value)}
+                        disabled={isSaving}
+                        onChange={e => editField('title', e.target.value)}
                         className="w-full px-3 py-1.5 text-sm font-semibold bg-surface border border-border-subtle rounded-lg text-text-primary focus:outline-none focus:border-accent"
                       />
                     ) : (
@@ -385,7 +542,8 @@ export const TaskDetailDrawer = ({
                         <select
                           id="task-drawer-status"
                           value={status}
-                          onChange={e => setStatus(e.target.value)}
+                          disabled={isSaving}
+                          onChange={e => editField('status', e.target.value)}
                           className="w-full px-2.5 py-1.5 text-xs bg-surface border border-border-subtle rounded-lg text-text-primary focus:outline-none focus:border-accent"
                         >
                           {Object.values(TaskStatuses).map(s => (
@@ -412,7 +570,8 @@ export const TaskDetailDrawer = ({
                         <select
                           id="task-drawer-priority"
                           value={priority}
-                          onChange={e => setPriority(e.target.value)}
+                          disabled={isSaving}
+                          onChange={e => editField('priority', e.target.value)}
                           className="w-full px-2.5 py-1.5 text-xs bg-surface border border-border-subtle rounded-lg text-text-primary focus:outline-none focus:border-accent"
                         >
                           {Object.values(TaskPriorities).map(p => (
@@ -442,7 +601,8 @@ export const TaskDetailDrawer = ({
                         id="task-drawer-duedate"
                         type="date"
                         value={dueDate}
-                        onChange={e => setDueDate(e.target.value)}
+                        disabled={isSaving}
+                        onChange={e => editField('dueDate', e.target.value)}
                         className="w-full sm:w-60 px-2.5 py-1.5 text-xs bg-surface border border-border-subtle rounded-lg text-text-primary focus:outline-none focus:border-accent"
                       />
                     ) : (
@@ -465,7 +625,8 @@ export const TaskDetailDrawer = ({
                         id="task-drawer-description"
                         rows={4}
                         value={description}
-                        onChange={e => setDescription(e.target.value)}
+                        disabled={isSaving}
+                        onChange={e => editField('description', e.target.value)}
                         placeholder="Add context, details, and acceptance criteria..."
                         maxLength={10000}
                         className="w-full px-3 py-2 text-xs bg-surface border border-border-subtle rounded-lg text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent resize-none"
@@ -492,20 +653,61 @@ export const TaskDetailDrawer = ({
                           <span>{saveError}</span>
                         </div>
                       )}
-                      <div className="flex items-center gap-3">
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          onClick={handleSaveDetails}
-                          disabled={isSaving}
-                          isLoading={isSaving}
-                        >
-                          Save Details
-                        </Button>
-                        {saveSuccess && (
-                          <span className="text-xs text-emerald-400 font-medium animate-fade-in">
-                            Changes saved successfully!
-                          </span>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={handleSaveDetails}
+                            disabled={isSaving || !hasChanges}
+                            isLoading={isSaving}
+                          >
+                            Save Details
+                          </Button>
+                          {saveSuccess && (
+                            <span
+                              role="status"
+                              aria-live="polite"
+                              className="text-xs text-emerald-400 font-medium"
+                            >
+                              Changes saved successfully!
+                            </span>
+                          )}
+                        </div>
+                        {canDeleteCurrentTask && (
+                          <div className="flex items-center gap-2">
+                            {isConfirmDelete ? (
+                              <>
+                                <Button
+                                  variant="danger"
+                                  size="sm"
+                                  isLoading={isDeleting}
+                                  disabled={isDeleting}
+                                  onClick={handleDeleteTask}
+                                >
+                                  Confirm Delete
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={isDeleting}
+                                  onClick={() => setIsConfirmDelete(false)}
+                                >
+                                  Cancel
+                                </Button>
+                              </>
+                            ) : (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                icon={Trash2}
+                                onClick={() => setIsConfirmDelete(true)}
+                                className="text-red-400 hover:text-red-300 hover:bg-red-950/30"
+                              >
+                                Delete Task
+                              </Button>
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>
@@ -554,7 +756,8 @@ export const TaskDetailDrawer = ({
                     refreshActivities();
                   }}
                   canCreate={canSubtaskCreate}
-                  canToggle={isProjectActive}
+                  canToggle={canSubtaskToggle}
+                  canEditTitle={canSubtaskEditTitle}
                   canDelete={canSubtaskDelete}
                   isProjectActive={isProjectActive}
                 />
@@ -571,18 +774,39 @@ export const TaskDetailDrawer = ({
                     await addComment(c);
                     refreshActivities();
                   }}
-                  onEditComment={editComment}
-                  onDeleteComment={deleteComment}
+                  onEditComment={async (id, content) => {
+                    await editComment(id, content);
+                    refreshActivities();
+                  }}
+                  onDeleteComment={async id => {
+                    await deleteComment(id);
+                    refreshActivities();
+                  }}
                   canComment={canCommentPost}
                   isProjectActive={isProjectActive}
                 />
               )}
 
-              {/* TAB 4: ACTIVITY */}
+              {/* TAB 4: FILES */}
+              {activeTab === 'FILES' && (
+                <TaskAttachments
+                  workspaceId={activeWorkspaceId}
+                  projectId={projectId}
+                  taskId={taskId}
+                  currentUserId={currentUserId}
+                  canUpload={canSubtaskCreate}
+                  canDeleteAny={canDeleteCurrentTask}
+                  isProjectActive={isProjectActive}
+                  onChanged={refreshActivities}
+                />
+              )}
+
+              {/* TAB 5: ACTIVITY */}
               {activeTab === 'ACTIVITY' && (
                 <TaskActivityTimeline
                   activities={activities}
                   isLoading={isActivitiesLoading}
+                  usersMap={usersMap}
                 />
               )}
             </div>

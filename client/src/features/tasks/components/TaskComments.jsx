@@ -167,6 +167,7 @@ export const TaskComments = ({
                     value={editContent}
                     onChange={e => setEditContent(e.target.value)}
                     disabled={isSavingEdit}
+                    maxLength={5000}
                     aria-label="Edit comment text"
                     className="w-full px-2.5 py-1.5 bg-surface border border-accent rounded-lg text-xs text-text-primary focus:outline-none resize-none disabled:opacity-50"
                   />

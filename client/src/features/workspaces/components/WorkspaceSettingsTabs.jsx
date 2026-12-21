@@ -30,10 +30,16 @@ export const WorkspaceSettingsTabs = () => {
   const [isSavingName, setIsSavingName] = useState(false);
   const [nameError, setNameError] = useState(null);
   const [nameSuccess, setNameSuccess] = useState(false);
+  const successTimerRef = React.useRef(null);
 
   // Danger dialog states
   const [isLeaveOpen, setIsLeaveOpen] = useState(false);
   const [isTransferOpen, setIsTransferOpen] = useState(false);
+
+  const isOwner = currentUserRole === 'OWNER';
+  const isAdmin = currentUserRole === 'ADMIN';
+  const canEditGeneral = isOwner || isAdmin;
+  const canViewInvitations = isOwner || isAdmin;
 
   React.useEffect(() => {
     if (activeWorkspace?.name) {
@@ -41,12 +47,23 @@ export const WorkspaceSettingsTabs = () => {
       setNameError(null);
       setNameSuccess(false);
     }
-  }, [activeWorkspace?.name]);
+  }, [activeWorkspace?.name, activeWorkspaceId]);
 
-  const isOwner = currentUserRole === 'OWNER';
-  const isAdmin = currentUserRole === 'ADMIN';
-  const canEditGeneral = isOwner || isAdmin;
-  const canViewInvitations = isOwner || isAdmin;
+  React.useEffect(() => {
+    // Clear cached members on workspace change to prevent cross-workspace leakage
+    setMembers([]);
+    if (!canViewInvitations && activeTab === 'invitations') {
+      setActiveTab('general');
+    }
+  }, [activeWorkspaceId, canViewInvitations, activeTab]);
+
+  React.useEffect(() => {
+    return () => {
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleUpdateName = async e => {
     e.preventDefault();
@@ -69,7 +86,8 @@ export const WorkspaceSettingsTabs = () => {
     try {
       await updateWorkspace(activeWorkspaceId, { name: trimmed });
       setNameSuccess(true);
-      setTimeout(() => setNameSuccess(false), 3000);
+      if (successTimerRef.current) clearTimeout(successTimerRef.current);
+      successTimerRef.current = setTimeout(() => setNameSuccess(false), 3000);
     } catch (err) {
       const apiErr = ApiError.fromError(err);
       setNameError(apiErr.message || 'Failed to update workspace name.');
@@ -102,6 +120,20 @@ export const WorkspaceSettingsTabs = () => {
         role="tablist"
         aria-label="Workspace Settings Sections"
         className="flex items-center gap-1 border-b border-border-subtle overflow-x-auto pb-px"
+        onKeyDown={e => {
+          const idx = tabs.findIndex(t => t.id === activeTab);
+          if (idx === -1) return;
+          let nextIdx = idx;
+          if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+          else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+          else if (e.key === 'Home') nextIdx = 0;
+          else if (e.key === 'End') nextIdx = tabs.length - 1;
+          else return;
+          e.preventDefault();
+          const nextTab = tabs[nextIdx];
+          setActiveTab(nextTab.id);
+          document.getElementById(`tab-${nextTab.id}`)?.focus();
+        }}
       >
         {tabs.map(tab => {
           const Icon = tab.icon;
@@ -182,7 +214,9 @@ export const WorkspaceSettingsTabs = () => {
 
             <Input
               label="Workspace Slug"
-              defaultValue={activeWorkspace.slug}
+              value={activeWorkspace.slug}
+              onChange={() => {}}
+              readOnly
               disabled
               hint="Unique URL namespace identifier (immutable after creation)."
             />

@@ -3,7 +3,7 @@ import {
   stopTestEnvironment,
   cleanupTestUsers,
 } from './helpers/testServer.js';
-import { getBrowserMatrix } from './helpers/browserHelper.js';
+import { closeSharedChromium, getBrowserMatrix } from './helpers/browserHelper.js';
 import { runRegistrationSuite } from './suites/registration.e2e.js';
 import { runLoginSuite } from './suites/login.e2e.js';
 import { runSessionRestorationSuite } from './suites/session-restoration.e2e.js';
@@ -33,7 +33,7 @@ async function main() {
 
   // 1. Inspect Browser Matrix
   console.log('\n[1/4] Inspecting Real Browser Matrix...');
-  const matrix = await getBrowserMatrix();
+  const matrix = await getBrowserMatrix({ reuseChromium: true });
   console.log(
     `  • Chromium (Google Chrome): ${matrix.chromium.available ? `AVAILABLE (${matrix.chromium.version})` : 'UNAVAILABLE'}`
   );
@@ -184,6 +184,7 @@ async function main() {
     );
   } catch (err) {
     console.error('\n[FATAL] Error during E2E suite execution:', err);
+    process.exitCode = 1;
   } finally {
     // 4. Teardown
     console.log('\n[4/4] Cleaning Up Test Artifacts and Stopping Servers...');
@@ -217,15 +218,17 @@ async function main() {
   console.log(`Total E2E Tests:  ${totalPassed + totalFailed}`);
   console.log(`Passed:           ${totalPassed}`);
   console.log(`Failed:           ${totalFailed}`);
-  console.log(`Blocked Browsers: Firefox (missing binary), WebKit (missing binary)`);
+  console.log('Browser tested:   Chromium');
   console.log('='.repeat(70) + '\n');
 
   if (totalFailed > 0) {
-    process.exit(1);
+    process.exitCode = 1;
   }
 }
 
-main().catch(err => {
-  console.error('Master runner failed:', err);
-  process.exit(1);
-});
+main()
+  .finally(closeSharedChromium)
+  .catch(err => {
+    console.error('Master runner failed:', err);
+    process.exit(1);
+  });

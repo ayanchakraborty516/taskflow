@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
   ArrowLeft,
   FolderKanban,
@@ -12,6 +12,8 @@ import {
   AlertCircle,
   Clock,
   UserCheck,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import Button from '../../../components/ui/Button.jsx';
 import Badge from '../../../components/ui/Badge.jsx';
@@ -43,6 +45,7 @@ import TaskListSkeleton from '../../tasks/components/TaskListSkeleton.jsx';
 import CreateTaskDialog from '../../tasks/components/CreateTaskDialog.jsx';
 import TaskDetailDrawer from '../../tasks/components/TaskDetailDrawer.jsx';
 import { canCreateTask, canReorderTask } from '../../tasks/utils/taskPolicy.js';
+import { getSocket } from '../../../lib/realtime/socketClient.js';
 
 const STATUS_BADGES = {
   ACTIVE: { variant: 'success', label: 'Active' },
@@ -52,14 +55,24 @@ const STATUS_BADGES = {
 
 export const ProjectDetailPage = () => {
   const { projectId } = useParams();
+  const { activeWorkspaceId } = useWorkspace();
+  // Reset task queries, pending edits and open dialogs at the tenant boundary.
+  return (
+    <ProjectDetails key={`${activeWorkspaceId}:${projectId}`} projectId={projectId} />
+  );
+};
+
+const ProjectDetails = ({ projectId }) => {
   const navigate = useNavigate();
-  const { currentUserRole: workspaceRole } = useWorkspace();
+  const [searchParams] = useSearchParams();
+  const { activeWorkspaceId, currentUserRole: workspaceRole } = useWorkspace();
   const { user } = useAuth();
 
   const {
     project,
     isLoading: isProjectLoading,
     isNotFound,
+    error: projectError,
     refresh: refreshProject,
   } = useProject(projectId);
 
@@ -72,7 +85,12 @@ export const ProjectDetailPage = () => {
 
   const {
     tasks,
+    pagination,
+    setPage,
+    searchInput,
+    setSearchInput,
     isLoading: isTasksLoading,
+    isRefreshing: isTasksRefreshing,
     error: tasksError,
     statusFilter,
     priorityFilter,
@@ -84,17 +102,77 @@ export const ProjectDetailPage = () => {
     setSortOrder,
     createTask,
     reorderTask,
-    updateTaskInState,
     refresh: refreshTasks,
-  } = useTasks(projectId);
+  } = useTasks(projectId, {
+    initialSortBy: 'position',
+    initialSortOrder: 'asc',
+  });
 
-  const [activeTab, setActiveTab] = useState('OVERVIEW');
+  const [activeTab, setActiveTab] = useState(
+    searchParams.get('tab') || (searchParams.get('taskId') ? 'TASKS' : 'OVERVIEW')
+  );
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isStatusOpen, setIsStatusOpen] = useState(false);
   const [viewMode, setViewMode] = useState('board');
-  const [taskSearch, setTaskSearch] = useState('');
   const [isCreateTaskOpen, setIsCreateTaskOpen] = useState(false);
-  const [selectedTask, setSelectedTask] = useState(null);
+  const [selectedTask, setSelectedTask] = useState(() => {
+    const deepTaskId = searchParams.get('taskId');
+    return deepTaskId ? { id: deepTaskId } : null;
+  });
+
+  // Real-time Socket.IO room subscription for live board/project updates
+  useEffect(() => {
+    if (!activeWorkspaceId || !projectId || !project) return;
+    const socket = getSocket();
+    if (!socket) return;
+
+    const joinProject = () => {
+      socket.emit(
+        'join:project',
+        { workspaceId: activeWorkspaceId, projectId },
+        result => {
+          // Catch changes made while disconnected or before the room was joined.
+          if (result?.ok) refreshTasks();
+        }
+      );
+    };
+    socket.on('connect', joinProject);
+    if (socket.connected) joinProject();
+
+    const onTaskDeleted = payload => {
+      if (payload?.taskId) {
+        setSelectedTask(prev => (prev?.id === payload.taskId ? null : prev));
+        refreshTasks();
+      }
+    };
+    const taskEvents = [
+      'task:created',
+      'task:updated',
+      'task:reordered',
+      'subtask:updated',
+      'assignee:updated',
+    ];
+    for (const event of taskEvents) socket.on(event, refreshTasks);
+    socket.on('task:deleted', onTaskDeleted);
+    socket.on('project:updated', refreshProject);
+    socket.on('project:member_updated', refreshMembers);
+
+    return () => {
+      socket.off('connect', joinProject);
+      if (socket.connected) socket.emit('leave:project', { projectId });
+      for (const event of taskEvents) socket.off(event, refreshTasks);
+      socket.off('task:deleted', onTaskDeleted);
+      socket.off('project:updated', refreshProject);
+      socket.off('project:member_updated', refreshMembers);
+    };
+  }, [
+    activeWorkspaceId,
+    projectId,
+    project,
+    refreshProject,
+    refreshMembers,
+    refreshTasks,
+  ]);
 
   // Determine current user's role inside the project
   const currentMember = members.find(m => m.userId === user?.id);
@@ -107,16 +185,6 @@ export const ProjectDetailPage = () => {
   const canChangeStatus = canChangeProjectStatus(workspaceRole, projectMemberRole);
   const canCreate = isProjectActive && canCreateTask(workspaceRole, projectMemberRole);
   const canMove = isProjectActive && canReorderTask(workspaceRole, projectMemberRole);
-
-  const filteredTasks = tasks.filter(t => {
-    if (!taskSearch.trim()) return true;
-    const q = taskSearch.trim().toLowerCase();
-    return (
-      t.title?.toLowerCase().includes(q) ||
-      t.key?.toLowerCase().includes(q) ||
-      t.description?.toLowerCase().includes(q)
-    );
-  });
 
   // Handle 404 Anti-Enumeration or Not Found cleanly
   if (isNotFound) {
@@ -135,6 +203,35 @@ export const ProjectDetailPage = () => {
             >
               Back to Projects
             </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  if (projectError && !project) {
+    return (
+      <div className="py-12">
+        <EmptyState
+          icon={AlertCircle}
+          title="Unable to Load Project"
+          description={
+            projectError.message || 'An error occurred while loading project details.'
+          }
+          action={
+            <div className="flex items-center gap-2">
+              <Button variant="primary" size="sm" onClick={() => refreshProject()}>
+                Retry
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={ArrowLeft}
+                onClick={() => navigate('/projects')}
+              >
+                Back to Projects
+              </Button>
+            </div>
           }
         />
       </div>
@@ -316,11 +413,10 @@ export const ProjectDetailPage = () => {
                       <Layers className="w-4 h-4" />
                     </div>
                     <div>
-                      <p className="font-semibold text-text-primary">
-                        Task Board Integration
-                      </p>
+                      <p className="font-semibold text-text-primary">Live Task Board</p>
                       <p className="text-text-muted text-[11px]">
-                        Kanban board and task drawer will be connected in Phase 5.4B.
+                        {tasks.length} loaded task{tasks.length === 1 ? '' : 's'} across
+                        Kanban, List, subtasks, attachments, and real-time updates.
                       </p>
                     </div>
                   </div>
@@ -395,13 +491,19 @@ export const ProjectDetailPage = () => {
         <div className="space-y-4">
           <TaskFilters
             viewMode={viewMode}
-            onViewModeChange={setViewMode}
+            onViewModeChange={mode => {
+              if (mode === 'board' && sortBy !== 'position') {
+                setSortBy('position');
+                setSortOrder('asc');
+              }
+              setViewMode(mode);
+            }}
             statusFilter={statusFilter}
             onStatusChange={setStatusFilter}
             priorityFilter={priorityFilter}
             onPriorityChange={setPriorityFilter}
-            searchQuery={taskSearch}
-            onSearchChange={setTaskSearch}
+            searchQuery={searchInput}
+            onSearchChange={setSearchInput}
             onNewTaskClick={() => setIsCreateTaskOpen(true)}
             canCreate={canCreate}
             isProjectActive={isProjectActive}
@@ -414,43 +516,82 @@ export const ProjectDetailPage = () => {
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{tasksError.message || 'Failed to load tasks.'}</span>
+              <Button size="sm" variant="secondary" onClick={refreshTasks}>
+                Retry
+              </Button>
             </div>
           )}
 
-          {isTasksLoading ? (
-            <TaskListSkeleton viewMode={viewMode} />
-          ) : filteredTasks.length === 0 ? (
-            <TaskEmptyState
-              isFiltered={
-                statusFilter !== 'ALL' ||
-                priorityFilter !== 'ALL' ||
-                Boolean(taskSearch.trim())
-              }
-              canCreate={canCreate}
-              onNewTaskClick={() => setIsCreateTaskOpen(true)}
-            />
-          ) : viewMode === 'board' ? (
-            <TaskBoard
-              tasks={filteredTasks}
-              onSelectTask={setSelectedTask}
-              onReorderTask={reorderTask}
-              onQuickCreate={() => setIsCreateTaskOpen(true)}
-              canCreate={canCreate}
-              canMove={canMove}
-              isProjectActive={isProjectActive}
-            />
-          ) : (
-            <TaskList
-              tasks={filteredTasks}
-              onSelectTask={setSelectedTask}
-              sortBy={sortBy}
-              sortOrder={sortOrder}
-              onSortChange={(col, ord) => {
-                setSortBy(col);
-                setSortOrder(ord);
-              }}
-            />
+          {pagination?.totalPages > 1 && (
+            <nav
+              aria-label="Task pages"
+              className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted"
+            >
+              <span aria-live="polite">
+                Page {pagination.page} of {pagination.totalPages} · {pagination.total}{' '}
+                tasks
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={ChevronLeft}
+                  disabled={isTasksLoading || pagination.page <= 1}
+                  onClick={() => setPage(pagination.page - 1)}
+                >
+                  Previous
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={ChevronRight}
+                  disabled={isTasksLoading || pagination.page >= pagination.totalPages}
+                  onClick={() => setPage(pagination.page + 1)}
+                >
+                  Next
+                </Button>
+              </div>
+            </nav>
           )}
+
+          <div aria-busy={isTasksLoading || isTasksRefreshing}>
+            {isTasksLoading ? (
+              <TaskListSkeleton viewMode={viewMode} />
+            ) : tasks.length === 0 ? (
+              !tasksError && (
+                <TaskEmptyState
+                  isFiltered={
+                    statusFilter !== 'ALL' ||
+                    priorityFilter !== 'ALL' ||
+                    Boolean(searchInput.trim())
+                  }
+                  canCreate={canCreate}
+                  onNewTaskClick={() => setIsCreateTaskOpen(true)}
+                />
+              )
+            ) : viewMode === 'board' ? (
+              <TaskBoard
+                tasks={tasks}
+                onSelectTask={setSelectedTask}
+                onReorderTask={reorderTask}
+                onQuickCreate={() => setIsCreateTaskOpen(true)}
+                canCreate={canCreate}
+                canMove={canMove}
+                isProjectActive={isProjectActive}
+              />
+            ) : (
+              <TaskList
+                tasks={tasks}
+                onSelectTask={setSelectedTask}
+                sortBy={sortBy}
+                sortOrder={sortOrder}
+                onSortChange={(col, ord) => {
+                  setSortBy(col);
+                  setSortOrder(ord);
+                }}
+              />
+            )}
+          </div>
         </div>
       )}
 
@@ -555,10 +696,6 @@ export const ProjectDetailPage = () => {
           isOpen={isCreateTaskOpen}
           onClose={() => setIsCreateTaskOpen(false)}
           onCreateTask={createTask}
-          onSuccess={() => {
-            setIsCreateTaskOpen(false);
-            refreshTasks();
-          }}
         />
       )}
 
@@ -574,10 +711,8 @@ export const ProjectDetailPage = () => {
           projectMemberRole={projectMemberRole}
           currentUserId={user?.id}
           projectMembers={members}
-          onTaskUpdated={updated => {
-            updateTaskInState(updated.id, updated);
-            refreshTasks();
-          }}
+          onTaskUpdated={refreshTasks}
+          onTaskDeleted={refreshTasks}
         />
       )}
     </div>

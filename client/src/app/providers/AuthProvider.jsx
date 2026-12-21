@@ -1,9 +1,17 @@
-import React, { createContext, useState, useEffect, useRef, useCallback } from 'react';
+import React, {
+  createContext,
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useMemo,
+} from 'react';
 import { authApi } from '../../features/auth/api/authApi.js';
 import { apiClient } from '../../lib/api/apiClient.js';
 import { tokenStore } from '../../lib/security/tokenStore.js';
 import { tabCoordinator, AUTH_EVENTS } from '../../lib/security/tabCoordinator.js';
 import { ApiError } from '../../lib/api/apiError.js';
+import { disconnectSocket } from '../../lib/realtime/socketClient.js';
 
 export const AUTH_STATUS = {
   INITIALIZING: 'INITIALIZING',
@@ -22,24 +30,23 @@ export const AuthProvider = ({ children }) => {
   // Operation epoch guard: increments on explicit logout/revocation to invalidate in-flight async responses
   const operationEpoch = useRef(1);
   const isInitialMount = useRef(true);
+  const changePwTimerRef = useRef(null);
 
   /**
    * Restores session on application startup or across tab coordination events.
    * Flow: POST /auth/refresh (via HttpOnly cookie) -> GET /auth/me -> AUTHENTICATED
    */
-  const restoreSession = useCallback(async () => {
+  const restoreSession = useCallback(async ({ forceRefresh = false } = {}) => {
     const currentEpoch = operationEpoch.current;
     setStatus(AUTH_STATUS.INITIALIZING);
     setError(null);
 
     try {
-      // 1. Attempt token rotation via single-flight refresh
-      await tabCoordinator.withRefreshLock(
-        async () => {
-          return await authApi.refresh();
-        },
-        () => tokenStore.hasAccessToken() && !tokenStore.isTokenExpired()
-      );
+      // The API client owns the cross-tab Web Lock. Requesting it a second
+      // time inside the same refresh would wait on our own lock indefinitely.
+      if (forceRefresh || !tokenStore.hasAccessToken() || tokenStore.isTokenExpired()) {
+        await authApi.refresh();
+      }
 
       // Verify epoch before continuing
       if (currentEpoch !== operationEpoch.current) {
@@ -119,6 +126,7 @@ export const AuthProvider = ({ children }) => {
    */
   const logout = useCallback(async () => {
     operationEpoch.current += 1;
+    disconnectSocket();
     tokenStore.clearAccessToken();
     setUser(null);
     setStatus(AUTH_STATUS.UNAUTHENTICATED);
@@ -148,6 +156,7 @@ export const AuthProvider = ({ children }) => {
     } catch (err) {
       logoutError = ApiError.fromError(err);
     } finally {
+      disconnectSocket();
       tokenStore.clearAccessToken();
       setUser(null);
       setStatus(AUTH_STATUS.UNAUTHENTICATED);
@@ -166,18 +175,24 @@ export const AuthProvider = ({ children }) => {
    * Changes authenticated user password, revokes sessions, and requires re-login.
    */
   const changePassword = useCallback(async ({ currentPassword, newPassword }) => {
-    operationEpoch.current += 1;
+    const currentEpoch = ++operationEpoch.current;
     setError(null);
 
     try {
       const result = await authApi.changePassword({ currentPassword, newPassword });
-      tokenStore.clearAccessToken();
+      disconnectSocket();
       tabCoordinator.broadcast(AUTH_EVENTS.SESSION_REVOKED);
 
-      // Allow UI component to render confirmation notice before transitioning to unauthenticated
-      setTimeout(() => {
-        setUser(null);
-        setStatus(AUTH_STATUS.UNAUTHENTICATED);
+      if (changePwTimerRef.current) {
+        clearTimeout(changePwTimerRef.current);
+      }
+
+      changePwTimerRef.current = setTimeout(() => {
+        changePwTimerRef.current = null;
+        if (operationEpoch.current === currentEpoch) {
+          setUser(null);
+          setStatus(AUTH_STATUS.UNAUTHENTICATED);
+        }
       }, 1500);
 
       return result;
@@ -198,6 +213,7 @@ export const AuthProvider = ({ children }) => {
     // Subscribe to fatal session revocations detected by apiClient
     const unsubscribeApiClient = apiClient.onSessionRevoked(() => {
       operationEpoch.current += 1;
+      disconnectSocket();
       setUser(null);
       setStatus(AUTH_STATUS.UNAUTHENTICATED);
     });
@@ -210,34 +226,55 @@ export const AuthProvider = ({ children }) => {
       ) {
         operationEpoch.current += 1;
         tokenStore.clearAccessToken();
+        disconnectSocket();
         setUser(null);
         setStatus(AUTH_STATUS.UNAUTHENTICATED);
       } else if (event.action === AUTH_EVENTS.LOGIN) {
-        // Another tab logged in; restore session in this tab
-        restoreSession();
+        // Another tab signed in (possibly a different account): clear local JWT & force refresh
+        operationEpoch.current += 1;
+        disconnectSocket();
+        tokenStore.clearAccessToken();
+        restoreSession({ forceRefresh: true });
       }
     });
 
     return () => {
+      if (changePwTimerRef.current) {
+        clearTimeout(changePwTimerRef.current);
+        changePwTimerRef.current = null;
+      }
       unsubscribeApiClient();
       unsubscribeTabCoordinator();
     };
   }, [restoreSession]);
 
-  const value = {
-    user,
-    status,
-    error,
-    isAuthenticated: status === AUTH_STATUS.AUTHENTICATED,
-    isInitializing: status === AUTH_STATUS.INITIALIZING,
-    isRecoverableError: status === AUTH_STATUS.RECOVERABLE_ERROR,
-    login,
-    register,
-    logout,
-    logoutAll,
-    restoreSession,
-    changePassword,
-  };
+  const value = useMemo(
+    () => ({
+      user,
+      status,
+      error,
+      isAuthenticated: status === AUTH_STATUS.AUTHENTICATED,
+      isInitializing: status === AUTH_STATUS.INITIALIZING,
+      isRecoverableError: status === AUTH_STATUS.RECOVERABLE_ERROR,
+      login,
+      register,
+      logout,
+      logoutAll,
+      restoreSession,
+      changePassword,
+    }),
+    [
+      user,
+      status,
+      error,
+      login,
+      register,
+      logout,
+      logoutAll,
+      restoreSession,
+      changePassword,
+    ]
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

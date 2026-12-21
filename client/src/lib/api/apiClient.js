@@ -8,21 +8,29 @@
  * 4. X-TaskFlow-Client: web header attached to state-changing mutations.
  * 5. Single-flight refresh mutex: concurrent 401s share a single refresh execution.
  * 6. Never refreshes the refresh endpoint, login, register, password reset, or non-recoverable error codes.
- * 7. Refresh requires an active token in memory and explicit TOKEN_EXPIRED / ACCESS_TOKEN_EXPIRED code.
+ * 7. Only expired or rotated access tokens can trigger automatic recovery.
  * 8. Epoch-guarded token store updates: stale refresh responses after logout or re-login are discarded.
  * 9. Bounded recovery for HTTP 409 concurrency collisions; retries once with rotated cookie.
  */
 
 import { tokenStore } from '../security/tokenStore.js';
 import { ApiError } from './apiError.js';
+import { tabCoordinator } from '../security/tabCoordinator.js';
 
-// Default to relative /api/v1 in local development (proxied by Vite)
-const DEFAULT_API_BASE = '/api/v1';
+// Supports Vercel -> Render cross-origin deployments via VITE_API_BASE_URL,
+// defaulting to relative /api/v1 in local development (proxied by Vite).
+export const API_BASE_URL = (import.meta.env?.VITE_API_BASE_URL || '/api/v1').replace(
+  /\/+$/,
+  ''
+);
+
+const DEFAULT_API_BASE = API_BASE_URL;
 
 export class ApiClient {
   constructor(baseUrl = DEFAULT_API_BASE) {
     this.baseUrl = baseUrl;
     this.refreshPromise = null;
+    this.lastRecovery = null;
     this.sessionRevokedListeners = new Set();
   }
 
@@ -63,12 +71,17 @@ export class ApiClient {
    */
   isTrustedTarget(endpoint) {
     if (typeof endpoint !== 'string') return false;
-    // Relative paths are always trusted first-party
+    if (endpoint.startsWith('//')) return false;
     if (endpoint.startsWith('/')) return true;
 
     try {
       const targetUrl = new URL(endpoint, window.location.origin);
-      return targetUrl.origin === window.location.origin;
+      if (targetUrl.origin === window.location.origin) return true;
+      if (this.baseUrl.startsWith('http')) {
+        const apiOrigin = new URL(this.baseUrl).origin;
+        if (targetUrl.origin === apiOrigin) return true;
+      }
+      return false;
     } catch {
       return false;
     }
@@ -105,7 +118,9 @@ export class ApiClient {
 
     // Attach Authorization header if token exists and not already provided
     const token = tokenStore.getAccessToken();
-    if (isFirstParty && token && !headers.has('Authorization')) {
+    const requestEpoch = tokenStore.getEpoch();
+    const usesStoredToken = isFirstParty && token && !headers.has('Authorization');
+    if (usesStoredToken) {
       headers.set('Authorization', `Bearer ${token}`);
     }
 
@@ -135,70 +150,49 @@ export class ApiClient {
         endpoint.includes('/auth/login') ||
         endpoint.includes('/auth/register') ||
         endpoint.includes('/auth/refresh') ||
+        endpoint.includes('/auth/sync') ||
         endpoint.includes('/auth/forgot-password') ||
         endpoint.includes('/auth/reset-password');
 
       let parsedErrorData = null;
       try {
-        parsedErrorData = await response.clone().json();
+        parsedErrorData = await response.json();
       } catch {
         // Response body may not be JSON
       }
 
       const apiError = ApiError.fromResponse(response, parsedErrorData);
 
-      // Check for unrecoverable session revocation
-      if (apiError.isSessionRevoked) {
+      const sameEpoch = requestEpoch === tokenStore.getEpoch();
+      if (apiError.isSessionRevoked && usesStoredToken && sameEpoch) {
         this._notifySessionRevoked(apiError);
         throw apiError;
       }
 
-      const hasToken = tokenStore.hasAccessToken();
-
-      // Refresh ONLY when:
-      // 1. Request targets a protected endpoint (!isPublicAuthRoute)
-      // 2. An access token is present in memory (hasToken)
-      // 3. Response indicates a recoverable access-token expiration condition
-      // 4. Request has not already been retried (!options._isRetry)
+      const rotated = apiError.code === 'SESSION_ROTATED';
       if (
+        usesStoredToken &&
         !options._isRetry &&
         !isPublicAuthRoute &&
-        hasToken &&
-        apiError.isRecoverableExpiredToken
+        (rotated || apiError.isRecoverableExpiredToken)
       ) {
-        try {
-          const newAccessToken = await this.executeSingleFlightRefresh();
-
-          // Retry the original request once with fresh access token
-          const retryHeaders = new Headers(options.headers || {});
-          if (
-            options.body &&
-            typeof options.body === 'string' &&
-            !retryHeaders.has('Content-Type')
-          ) {
-            retryHeaders.set('Content-Type', 'application/json');
-          }
-          if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-            retryHeaders.set('X-TaskFlow-Client', 'web');
-          }
-          retryHeaders.set('Authorization', `Bearer ${newAccessToken}`);
-
-          return await this.request(endpoint, {
-            ...options,
-            headers: retryHeaders,
-            _isRetry: true,
-          });
-        } catch (refreshError) {
-          // If refresh failed with fatal revocation, notify listeners
-          if (refreshError instanceof ApiError && refreshError.isSessionRevoked) {
-            this._notifySessionRevoked(refreshError);
-          }
-          throw refreshError;
+        // A parallel request may have already recovered our exact session.
+        // Never replay an old request under a new login.
+        if (sameEpoch) {
+          await this.executeSingleFlightRefresh(rotated ? token : null);
+        }
+        if (
+          this.lastRecovery?.from === requestEpoch &&
+          this.lastRecovery.to === tokenStore.getEpoch()
+        ) {
+          return this.request(endpoint, { ...options, _isRetry: true });
         }
       }
 
       throw apiError;
     }
+
+    if (response.ok && options._asBlob) return response.blob();
 
     // Parse JSON payload or handle HTTP error codes
     let data = null;
@@ -224,107 +218,74 @@ export class ApiClient {
   }
 
   /**
-   * Executes or joins the active single-flight token rotation promise.
-   * Ensures that multiple simultaneous 401s trigger exactly one /auth/refresh network call.
-   *
-   * Epoch protection guarantees that if logout or a newer login occurred while in flight,
-   * the stale refresh token is discarded and never restored to memory.
-   *
-   * @returns {Promise<string>} Fresh access token
+   * Share one cookie rotation or same-family synchronization across concurrent
+   * requests. Only the tab holding the Web Lock may contact the auth endpoint.
    */
-  async executeSingleFlightRefresh() {
-    if (this.refreshPromise) {
-      return this.refreshPromise;
-    }
+  async executeSingleFlightRefresh(rotatedAccessToken = null) {
+    if (this.refreshPromise) return this.refreshPromise;
 
     const startEpoch = tokenStore.getEpoch();
+    const checkEpoch = () => {
+      if (tokenStore.getEpoch() !== startEpoch) {
+        throw new ApiError('Session changed while refresh was in flight.', {
+          status: 401,
+          code: 'SESSION_REVOKED',
+        });
+      }
+    };
 
-    this.refreshPromise = (async () => {
-      try {
-        const refreshUrl = `${this.baseUrl}/auth/refresh`;
+    this.refreshPromise = tabCoordinator
+      .withRefreshLock(async () => {
+        const url = this.baseUrl + (rotatedAccessToken ? '/auth/sync' : '/auth/refresh');
         const headers = new Headers({
           'Content-Type': 'application/json',
           'X-TaskFlow-Client': 'web',
         });
+        if (rotatedAccessToken)
+          headers.set('Authorization', `Bearer ${rotatedAccessToken}`);
 
-        let response;
-        try {
-          response = await fetch(refreshUrl, {
-            method: 'POST',
-            headers,
-            credentials: 'include',
-            body: JSON.stringify({}),
-          });
-        } catch (networkErr) {
-          throw ApiError.fromError(networkErr);
-        }
-
-        // Handle HTTP 409 Concurrency Collision
-        if (response.status === 409) {
-          // Bounded recovery: another flight/tab rotated the cookie within the grace window.
-          // Wait 200ms with jitter for cookie to settle in shared browser jar.
-          await new Promise(resolve => setTimeout(resolve, 150 + Math.random() * 100));
-
-          // If session was invalidated during wait, abort
-          if (tokenStore.getEpoch() !== startEpoch) {
-            throw new ApiError('Session was terminated while refresh was in flight.', {
-              status: 401,
-              code: 'SESSION_REVOKED',
-            });
-          }
-
-          // Retry refresh once with rotated cookie from cookie jar
+        const exchange = async () => {
+          checkEpoch();
           try {
-            response = await fetch(refreshUrl, {
+            return await fetch(url, {
               method: 'POST',
               headers,
               credentials: 'include',
-              body: JSON.stringify({}),
+              body: '{}',
             });
-          } catch (retryErr) {
-            throw ApiError.fromError(retryErr);
+          } catch (error) {
+            throw ApiError.fromError(error);
           }
+        };
+
+        let response = await exchange();
+        if (!rotatedAccessToken && response.status === 409) {
+          await new Promise(resolve => setTimeout(resolve, 150 + Math.random() * 100));
+          response = await exchange();
         }
 
-        let data = {};
-        try {
-          data = await response.json();
-        } catch {
-          // Ignore parse failure
-        }
-
+        const data = await response.json().catch(() => ({}));
+        checkEpoch();
         if (!response.ok) {
           const apiErr = ApiError.fromResponse(response, data);
-          if (apiErr.isSessionRevoked) {
-            this._notifySessionRevoked(apiErr);
-          }
+          if (apiErr.isSessionRevoked) this._notifySessionRevoked(apiErr);
           throw apiErr;
         }
 
-        const payload = data?.data || data;
-        const newAccessToken = payload?.accessToken;
-        const expiresIn = payload?.expiresIn;
-
-        if (!newAccessToken || typeof newAccessToken !== 'string') {
+        const { accessToken, expiresIn } = data?.data || data || {};
+        if (typeof accessToken !== 'string' || !accessToken.trim()) {
           throw new ApiError('Malformed refresh response: missing accessToken.', {
             status: 500,
           });
         }
 
-        // Epoch Race Guard: verify no logout, session revocation, or newer login occurred while in flight
-        if (tokenStore.getEpoch() !== startEpoch) {
-          throw new ApiError('Session was terminated while refresh was in flight.', {
-            status: 401,
-            code: 'SESSION_REVOKED',
-          });
-        }
-
-        tokenStore.setAccessToken(newAccessToken, expiresIn);
-        return newAccessToken;
-      } finally {
+        const newEpoch = tokenStore.setAccessToken(accessToken, expiresIn);
+        this.lastRecovery = { from: startEpoch, to: newEpoch };
+        return accessToken;
+      })
+      .finally(() => {
         this.refreshPromise = null;
-      }
-    })();
+      });
 
     return this.refreshPromise;
   }
@@ -360,6 +321,18 @@ export class ApiClient {
 
   delete(endpoint, options = {}) {
     return this.request(endpoint, { ...options, method: 'DELETE' });
+  }
+
+  upload(endpoint, formData, options = {}) {
+    return this.request(endpoint, {
+      ...options,
+      method: 'POST',
+      body: formData,
+    });
+  }
+
+  downloadBlob(endpoint, options = {}) {
+    return this.get(endpoint, { ...options, _asBlob: true });
   }
 }
 

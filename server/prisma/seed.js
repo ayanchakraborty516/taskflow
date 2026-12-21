@@ -17,7 +17,10 @@ if (process.env.NODE_ENV === 'production') {
   process.exit(1);
 }
 
-const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
+const adapter = new PrismaPg({
+  connectionString: process.env.DATABASE_URL,
+  options: '-c timezone=UTC',
+});
 const prisma = new PrismaClient({ adapter });
 
 async function seed() {

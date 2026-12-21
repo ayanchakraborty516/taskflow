@@ -79,7 +79,7 @@ export const useProjects = (workspaceIdProp = null) => {
         if (currentEpoch !== operationEpoch.current) {
           return;
         }
-        if (err.name === 'AbortError') {
+        if (err?.isAborted || err?.name === 'AbortError') {
           return;
         }
 

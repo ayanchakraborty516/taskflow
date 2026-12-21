@@ -217,6 +217,50 @@ describe('WorkspaceProvider: Lifecycle, Active Restoration & Multi-Tenant State'
     expect(localStorage.getItem(getWorkspaceStorageKey('u-123'))).toBe('ws-new');
   });
 
+  it('7b. createWorkspace cancels an in-flight initial loadWorkspaces so the new workspace stays selected', async () => {
+    let resolveInitialLoad;
+    let capturedSignal;
+    vi.spyOn(workspaceApi, 'getMyWorkspaces').mockImplementationOnce(({ signal }) => {
+      capturedSignal = signal;
+      return new Promise(resolve => {
+        resolveInitialLoad = resolve;
+      });
+    });
+
+    const newWs = {
+      id: 'ws-new',
+      name: 'Brand New',
+      slug: 'brand-new',
+      role: 'OWNER',
+    };
+    vi.spyOn(workspaceApi, 'createWorkspace').mockResolvedValueOnce(newWs);
+
+    renderWithProviders({ user: { id: 'u-123' }, isAuthenticated: true });
+
+    expect(screen.getByTestId('status')).toHaveTextContent(WORKSPACE_STATUS.LOADING);
+
+    await act(async () => {
+      screen.getByText('Create WS').click();
+    });
+
+    expect(capturedSignal.aborted).toBe(true);
+    expect(screen.getByTestId('activeId')).toHaveTextContent('ws-new');
+
+    // Stale initial load resolves late with older workspace list
+    await act(async () => {
+      resolveInitialLoad([
+        { id: 'ws-old', name: 'Old Corp', slug: 'old-corp', role: 'MEMBER' },
+      ]);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('status')).toHaveTextContent(WORKSPACE_STATUS.READY);
+    expect(screen.getByTestId('count')).toHaveTextContent('1');
+    expect(screen.getByTestId('activeId')).toHaveTextContent('ws-new');
+    expect(screen.getByTestId('activeName')).toHaveTextContent('Brand New');
+    expect(localStorage.getItem(getWorkspaceStorageKey('u-123'))).toBe('ws-new');
+  });
+
   it('8. updateWorkspace modifies active workspace metadata in memory', async () => {
     const mockWorkspaces = [
       { id: 'ws-1', name: 'Alpha Corp', slug: 'alpha-corp', role: 'OWNER' },

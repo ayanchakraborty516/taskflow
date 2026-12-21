@@ -27,12 +27,42 @@ app.use(
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com'],
         imgSrc: ["'self'", 'data:', 'https:'],
-        connectSrc: ["'self'", 'http:', 'https:'],
+        connectSrc: ["'self'"],
       },
     },
     crossOriginEmbedderPolicy: false,
   })
 );
+
+export const httpLogSerializers = {
+  req(req) {
+    const rawUrl = typeof req?.url === 'string' ? req.url : '';
+    const pathOnly = rawUrl.split('?')[0];
+    return {
+      id: req?.id,
+      method: req?.method,
+      url: pathOnly,
+    };
+  },
+  res(res) {
+    return { statusCode: res?.statusCode };
+  },
+};
+
+// Request logging (silent during automated tests; mounted before CORS so blocked origins are logged)
+if (env.NODE_ENV !== 'test') {
+  app.use(
+    pinoHttp({
+      logger,
+      serializers: httpLogSerializers,
+      customLogLevel: (_req, res, err) => {
+        if (res.statusCode >= 500 || err) return 'error';
+        if (res.statusCode >= 400) return 'warn';
+        return 'info';
+      },
+    })
+  );
+}
 
 // Cross-Origin Resource Sharing
 app.use(cors(corsOptions));
@@ -43,20 +73,6 @@ app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 
 // Cookie parsing for authentication tokens
 app.use(cookieParser());
-
-// Request logging (silent during automated tests)
-if (env.NODE_ENV !== 'test') {
-  app.use(
-    pinoHttp({
-      logger,
-      customLogLevel: (res, err) => {
-        if (res.statusCode >= 500 || err) return 'error';
-        if (res.statusCode >= 400) return 'warn';
-        return 'info';
-      },
-    })
-  );
-}
 
 // API Routes mounted under /api/v1
 app.use('/api/v1', healthRouter);

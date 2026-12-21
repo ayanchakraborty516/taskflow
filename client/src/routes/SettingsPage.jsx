@@ -119,48 +119,6 @@ export const SettingsPage = () => {
           <WorkspaceSettingsTabs />
         </CardContent>
       </Card>
-
-      {/* Theme Specifications */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Theme Tokens & Design System</CardTitle>
-          <CardDescription>
-            Dark premium palette applied across the TaskFlow 2.0 interface.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <div className="p-3 rounded-lg border border-border-subtle bg-background flex flex-col gap-1">
-              <span className="text-xs font-semibold text-text-primary">Background</span>
-              <span className="text-[11px] font-mono text-text-muted">#0B0D12</span>
-            </div>
-            <div className="p-3 rounded-lg border border-border-subtle bg-surface flex flex-col gap-1">
-              <span className="text-xs font-semibold text-text-primary">Surface</span>
-              <span className="text-[11px] font-mono text-text-muted">#141720</span>
-            </div>
-            <div className="p-3 rounded-lg border border-border-subtle bg-surface-elevated flex flex-col gap-1">
-              <span className="text-xs font-semibold text-text-primary">
-                Elevated Surface
-              </span>
-              <span className="text-[11px] font-mono text-text-muted">#1C202B</span>
-            </div>
-            <div className="p-3 rounded-lg border border-border-subtle bg-accent/20 flex flex-col gap-1">
-              <span className="text-xs font-semibold text-accent-light">
-                Primary Accent
-              </span>
-              <span className="text-[11px] font-mono text-text-muted">#8B5CF6</span>
-            </div>
-            <div className="p-3 rounded-lg border border-border-subtle bg-surface flex flex-col gap-1">
-              <span className="text-xs font-semibold text-text-primary">Main Text</span>
-              <span className="text-[11px] font-mono text-text-muted">#F4F5F7</span>
-            </div>
-            <div className="p-3 rounded-lg border border-border-subtle bg-surface flex flex-col gap-1">
-              <span className="text-xs font-semibold text-text-muted">Muted Text</span>
-              <span className="text-[11px] font-mono text-text-muted">#959BAA</span>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
     </div>
   );
 };

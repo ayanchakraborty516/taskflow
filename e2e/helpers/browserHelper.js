@@ -7,6 +7,7 @@ import AxeBuilder from '@axe-core/playwright';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const screenshotsDir = path.resolve(__dirname, '../screenshots');
+let sharedChromium;
 
 // Ensure screenshots directory exists
 if (!fs.existsSync(screenshotsDir)) {
@@ -25,7 +26,7 @@ export const VIEWPORTS = {
 /**
  * Checks availability of browser engines on the current system.
  */
-export async function getBrowserMatrix() {
+export async function getBrowserMatrix({ reuseChromium = false } = {}) {
   const matrix = {
     chromium: {
       available: false,
@@ -50,7 +51,8 @@ export async function getBrowserMatrix() {
     const browser = await chromium.launch({ channel: 'chrome', headless: true });
     matrix.chromium.available = true;
     matrix.chromium.version = browser.version();
-    await browser.close();
+    if (reuseChromium) sharedChromium = browser;
+    else await browser.close();
   } catch (err) {
     matrix.chromium.error = err.message;
   }
@@ -78,11 +80,32 @@ export async function getBrowserMatrix() {
   return matrix;
 }
 
+export async function closeSharedChromium() {
+  const browser = sharedChromium;
+  sharedChromium = null;
+  await browser?.close();
+}
+
 /**
- * Launches a browser instance.
+ * In a full run, reuse the Chrome process while keeping a separate set of
+ * isolated contexts per suite. Standalone runs still launch their own browser.
  */
 export async function launchBrowser(engine = 'chromium', options = {}) {
   if (engine === 'chromium') {
+    if (sharedChromium?.isConnected() && Object.keys(options).length === 0) {
+      const contexts = new Set();
+      return {
+        async newContext(settings) {
+          const context = await sharedChromium.newContext(settings);
+          contexts.add(context);
+          context.once('close', () => contexts.delete(context));
+          return context;
+        },
+        async close() {
+          await Promise.all([...contexts].map(context => context.close()));
+        },
+      };
+    }
     return await chromium.launch({
       channel: 'chrome',
       headless: options.headless !== false,
@@ -312,24 +335,21 @@ export async function loginUserViaUi(page, frontendUrl, { email, password }) {
  * Creates a workspace via the UI dialog.
  */
 export async function createWorkspaceViaUi(page, { name, slug }) {
-  // Wait for either the empty state button or the workspace switcher to be visible
-  const emptyStateBtn = page.locator('button:has-text("Create your first workspace")');
-  const switcher = page.locator('button[aria-haspopup="listbox"]');
-
-  await Promise.race([
-    emptyStateBtn.waitFor({ state: 'visible', timeout: 20000 }).catch(() => {}),
-    switcher.waitFor({ state: 'visible', timeout: 20000 }).catch(() => {}),
-  ]);
+  // The sidebar mounts before the membership query finishes. Wait for the
+  // dashboard to resolve before choosing the appropriate creation dialog.
+  const emptyStateBtn = page.getByRole('button', { name: 'Create your first workspace' });
+  const switcher = page.getByTestId('workspace-switcher-button');
+  await emptyStateBtn
+    .or(page.locator('main h2').filter({ hasNotText: 'Workspace Overview' }))
+    .first()
+    .waitFor({ state: 'visible', timeout: 20000 });
 
   if (await emptyStateBtn.isVisible()) {
     await emptyStateBtn.click();
   } else {
     // Open switcher dropdown
     await switcher.click();
-    const createNewBtn = page.locator(
-      'div[role="listbox"] button:has-text("Create Workspace")'
-    );
-    await createNewBtn.click();
+    await page.getByRole('button', { name: 'Create Workspace', exact: true }).click();
   }
 
   await page.waitForSelector('#workspace-name');

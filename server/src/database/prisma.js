@@ -17,9 +17,14 @@ export const getDatabasePool = (connectionString = databaseConfig.url) => {
   if (!poolInstance) {
     poolInstance = new Pool({
       connectionString,
+      // Prisma treats timestamp columns as UTC. Keep clock_timestamp() and
+      // database defaults on the same clock even on non-UTC PostgreSQL hosts.
+      options: '-c timezone=UTC',
+      ...(databaseConfig.ssl ? { ssl: databaseConfig.ssl } : {}),
       max: databaseConfig.pool.max,
       idleTimeoutMillis: databaseConfig.pool.idleTimeoutMillis,
       connectionTimeoutMillis: databaseConfig.pool.connectionTimeoutMillis,
+      query_timeout: databaseConfig.pool.query_timeout,
     });
 
     poolInstance.on('error', err => {

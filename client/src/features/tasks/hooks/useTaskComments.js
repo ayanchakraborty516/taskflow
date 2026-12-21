@@ -59,7 +59,7 @@ export const useTaskComments = (
         }
       } catch (err) {
         if (currentEpoch !== operationEpoch.current) return;
-        if (err.name === 'AbortError') return;
+        if (err?.isAborted || err?.name === 'AbortError') return;
 
         const apiErr = ApiError.fromError(err);
         setError(apiErr);
@@ -99,7 +99,9 @@ export const useTaskComments = (
       const created = await taskApi.createComment(workspaceId, projectId, taskId, {
         content,
       });
-      setComments(prev => [...prev, created]);
+      setComments(prev =>
+        prev.some(comment => comment.id === created.id) ? prev : [...prev, created]
+      );
       return created;
     },
     [workspaceId, projectId, taskId]
@@ -144,7 +146,7 @@ export const useTaskComments = (
     addComment,
     editComment,
     deleteComment,
-    refresh: () => loadComments(1),
+    refresh: loadComments,
   };
 };
 

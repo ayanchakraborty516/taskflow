@@ -2,9 +2,11 @@ import React from 'react';
 import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { AuthContext } from '../app/providers/AuthProvider.jsx';
+import { WorkspaceContext } from '../features/workspaces/context/WorkspaceProvider.jsx';
 import AppShell from '../components/layout/AppShell';
 import DashboardPage from '../routes/DashboardPage';
-import ProjectsPage from '../routes/ProjectsPage';
+import ProjectsPage from '../features/projects/pages/ProjectsPage.jsx';
 import MyTasksPage from '../routes/MyTasksPage';
 import SettingsPage from '../routes/SettingsPage';
 import NotFoundPage from '../routes/NotFoundPage';
@@ -17,15 +19,21 @@ const renderWithRouter = (initialRoute = '/') => {
       initialEntries={[initialRoute]}
       future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
     >
-      <Routes>
-        <Route path="/" element={<AppShell />}>
-          <Route index element={<DashboardPage />} />
-          <Route path="projects" element={<ProjectsPage />} />
-          <Route path="my-tasks" element={<MyTasksPage />} />
-          <Route path="settings" element={<SettingsPage />} />
-          <Route path="*" element={<NotFoundPage />} />
-        </Route>
-      </Routes>
+      <AuthContext.Provider
+        value={{ isAuthenticated: true, user: { id: 'user-1', displayName: 'Alice' } }}
+      >
+        <WorkspaceContext.Provider value={{ workspaces: [], isEmpty: true }}>
+          <Routes>
+            <Route path="/" element={<AppShell />}>
+              <Route index element={<DashboardPage />} />
+              <Route path="projects" element={<ProjectsPage />} />
+              <Route path="my-tasks" element={<MyTasksPage />} />
+              <Route path="settings" element={<SettingsPage />} />
+            </Route>
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </WorkspaceContext.Provider>
+      </AuthContext.Provider>
     </MemoryRouter>
   );
 };
@@ -44,6 +52,8 @@ describe('Frontend Foundation Integration Tests', () => {
     expect(screen.getByRole('main')).toBeInTheDocument();
     // Check top navigation
     expect(screen.getByRole('banner')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /sign out/i })).toBeInTheDocument();
+    expect(screen.getByText('No Workspaces Found')).toBeInTheDocument();
   });
 
   it('2. Navigation links point to correct routes', () => {

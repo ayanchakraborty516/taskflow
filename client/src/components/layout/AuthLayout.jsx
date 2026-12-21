@@ -3,7 +3,7 @@ import { Layers } from 'lucide-react';
 
 export const AuthLayout = ({ children, title, subtitle }) => {
   return (
-    <div className="min-h-screen w-full flex flex-col justify-center items-center bg-background text-text-primary px-4 py-8 sm:px-6 sm:py-12 select-none">
+    <div className="min-h-screen w-full flex flex-col justify-center items-center bg-background text-text-primary px-4 py-8 sm:px-6 sm:py-12">
       {/* Brand Header */}
       <div className="flex items-center gap-2.5 mb-6 sm:mb-8">
         <div className="w-10 h-10 rounded-xl bg-accent flex items-center justify-center text-white shadow-md shadow-accent/20">

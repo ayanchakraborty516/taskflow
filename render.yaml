@@ -1,0 +1,53 @@
+services:
+  - type: web
+    name: taskflow-api
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run prisma:generate --workspace=server
+    startCommand: npm exec --workspace=server -- prisma migrate deploy && npm run start --workspace=server
+    healthCheckPath: /api/v1/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: info
+      - key: TRUST_PROXY
+        value: '1'
+      - key: COOKIE_TOPOLOGY
+        value: cross-site
+      - key: PGSSL
+        value: 'true'
+      - key: JWT_KEY_ID
+        value: tf-prod-v1
+      - key: EMAIL_PROVIDER
+        value: resend
+      - key: STORAGE_PROVIDER
+        value: s3
+      - key: MAX_ATTACHMENT_BYTES
+        value: '5242880'
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_DATABASE_URL
+        sync: false
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: RATE_LIMIT_SECRET
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_REGION
+        value: auto
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false

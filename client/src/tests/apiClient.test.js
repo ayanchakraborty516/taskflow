@@ -140,6 +140,51 @@ describe('ApiClient: Request Dispatch, Security & Single-Flight Refresh', () => 
     expect(refreshCalls.length).toBe(1);
   });
 
+  it('syncs a rotated session once using both credentials, including for downloads', async () => {
+    tokenStore.setAccessToken('prior');
+    const rotated = () =>
+      Response.json({ error: { code: 'SESSION_ROTATED' } }, { status: 401 });
+    globalThis.fetch
+      .mockResolvedValueOnce(rotated())
+      .mockResolvedValueOnce(rotated())
+      .mockResolvedValueOnce(
+        Response.json({ data: { accessToken: 'current', expiresIn: 30 } })
+      )
+      .mockResolvedValueOnce(Response.json({ data: { ok: true } }))
+      .mockResolvedValueOnce(new Response('file contents'));
+
+    const [data, blob] = await Promise.all([
+      client.post('/tasks', { title: 'Work' }),
+      client.downloadBlob('/files/1'),
+    ]);
+    expect(data.ok).toBe(true);
+    expect(blob.size).toBe(13);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(5);
+    const [url, sync] = globalThis.fetch.mock.calls[2];
+    expect(url).toBe('/api/v1/auth/sync');
+    expect(sync.credentials).toBe('include');
+    expect(sync.headers.get('Authorization')).toBe('Bearer prior');
+    expect(sync.headers.get('X-TaskFlow-Client')).toBe('web');
+    for (const [, options] of globalThis.fetch.mock.calls.slice(3)) {
+      expect(options.headers.get('Authorization')).toBe('Bearer current');
+    }
+  });
+
+  it('ignores session errors from third parties and requests made before a new login', async () => {
+    tokenStore.setAccessToken('prior');
+    globalThis.fetch.mockImplementation(async () =>
+      Response.json({ error: { code: 'SESSION_ROTATED' } }, { status: 401 })
+    );
+    await expect(client.get('https://example.org/data')).rejects.toMatchObject({
+      status: 401,
+    });
+    const pending = client.post('/tasks', { title: 'Work' });
+    tokenStore.setAccessToken('other-login');
+    await expect(pending).rejects.toMatchObject({ status: 401 });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(tokenStore.getAccessToken()).toBe('other-login');
+  });
+
   it('5. does not retry more than once and avoids infinite refresh loops', async () => {
     tokenStore.setAccessToken('expired.token');
 

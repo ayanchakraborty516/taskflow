@@ -5,6 +5,7 @@ import {
   listTasks,
   getTask,
   updateTask,
+  deleteTask,
   listTaskAssignees,
   assignTaskUser,
   unassignTaskUser,
@@ -41,7 +42,9 @@ import {
   validateQuery,
 } from './task.validation.js';
 import { requireCsrfHeader } from '../auth/auth.middleware.js';
+import attachmentRouter from '../attachments/attachment.routes.js';
 import AppError from '../../utils/AppError.js';
+import env from '../../config/env.js';
 
 export const taskRouter = Router({ mergeParams: true });
 
@@ -65,7 +68,7 @@ export const taskCreationLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 /**
@@ -88,7 +91,7 @@ export const taskMutationLimiter = rateLimit({
       )
     );
   },
-  skip: () => process.env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
+  skip: () => env.NODE_ENV === 'test' && !process.env.TEST_RATE_LIMIT,
 });
 
 // ==============================================================================
@@ -125,6 +128,15 @@ taskRouter.patch(
   validateParams(taskParamsSchema),
   validateBody(updateTaskSchema),
   updateTask
+);
+
+// DELETE /:taskId — Delete task (Workspace OWNER/ADMIN or Project LEAD)
+taskRouter.delete(
+  '/:taskId',
+  requireCsrfHeader,
+  taskMutationLimiter,
+  validateParams(taskParamsSchema),
+  deleteTask
 );
 
 // PATCH /:taskId/reorder — Reorder task or move across status columns
@@ -245,5 +257,11 @@ taskRouter.delete(
   validateParams(taskCommentParamsSchema),
   deleteComment
 );
+
+// ==============================================================================
+// Attachment Routes
+// Base: /api/v1/workspaces/:workspaceId/projects/:projectId/tasks/:taskId/attachments
+// ==============================================================================
+taskRouter.use('/:taskId/attachments', attachmentRouter);
 
 export default taskRouter;

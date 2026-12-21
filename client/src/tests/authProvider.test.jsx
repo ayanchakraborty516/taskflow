@@ -7,6 +7,9 @@ import { authApi } from '../features/auth/api/authApi.js';
 import { tokenStore } from '../lib/security/tokenStore.js';
 import { tabCoordinator, AUTH_EVENTS } from '../lib/security/tabCoordinator.js';
 import { ApiError } from '../lib/api/apiError.js';
+import { disconnectSocket } from '../lib/realtime/socketClient.js';
+
+vi.mock('../lib/realtime/socketClient.js', () => ({ disconnectSocket: vi.fn() }));
 
 // Test consumer component
 const AuthConsumer = () => {
@@ -45,10 +48,39 @@ describe('AuthProvider: Session Lifecycle & Concurrency Invariants', () => {
   beforeEach(() => {
     tokenStore.clearAccessToken();
     vi.restoreAllMocks();
+    vi.clearAllMocks();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('takes the refresh lock once through the real API client on startup', async () => {
+    const lock = vi.spyOn(tabCoordinator, 'withRefreshLock');
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({ data: { accessToken: 'rotated.jwt', expiresIn: 900 } })
+        )
+        .mockResolvedValueOnce(
+          Response.json({
+            data: { user: { id: 'u-123', email: 'restored@example.com' } },
+          })
+        )
+    );
+
+    render(
+      <AuthProvider>
+        <AuthConsumer />
+      </AuthProvider>
+    );
+
+    expect(await screen.findByText('restored@example.com')).toBeInTheDocument();
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it('1. successfully restores session on startup via refresh -> getMe flow', async () => {
@@ -290,6 +322,7 @@ describe('AuthProvider: Session Lifecycle & Concurrency Invariants', () => {
     expect(screen.getByTestId('status')).toHaveTextContent(AUTH_STATUS.UNAUTHENTICATED);
     expect(screen.getByTestId('userEmail')).toHaveTextContent('no-user');
     expect(broadcastSpy).toHaveBeenCalledWith(AUTH_EVENTS.SESSION_REVOKED);
+    expect(disconnectSocket).toHaveBeenCalledTimes(1);
     expect(tokenStore.getAccessToken()).toBeNull();
   });
 
